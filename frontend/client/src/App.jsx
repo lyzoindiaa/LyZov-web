@@ -29,6 +29,7 @@ const ForgotPasswordPage = lazy(routeLoaders.ForgotPasswordPage);
 const ResetPasswordPage = lazy(routeLoaders.ResetPasswordPage);
 const VerifyEmailPage = lazy(routeLoaders.VerifyEmailPage);
 const ContactPage = lazy(routeLoaders.ContactPage);
+const AboutPage = lazy(() => import("./pages/AboutPage"));
 const PolicyPage = lazy(routeLoaders.PolicyPage);
 const NotFoundPage = lazy(routeLoaders.NotFoundPage);
 const TrackOrderPage = lazy(routeLoaders.TrackOrderPage);
@@ -180,6 +181,7 @@ function App() {
             <Route path="/category/:slug" element={<ShopPage />} />
             <Route path="/product/:slug" element={<ProductDetailsPage />} />
             {/* [SINGLE-SELLER MODE] <Route path="/store/:storeSlug" element={<SellerStorefrontPage />} /> */}
+            <Route path="/about" element={<AboutPage />} />
             <Route path="/contact" element={<ContactPage />} />
             <Route path="/cart" element={<CartPage />} />
             <Route

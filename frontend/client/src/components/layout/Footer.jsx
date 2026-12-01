@@ -15,6 +15,7 @@ const footerColumns = [
   {
     title: "Help & Support",
     links: [
+      { label: "About LyZov", to: "/about" },
       { label: "Track Your Order", to: "/track" },
       { label: "Shipping Policy", to: "/policies/shipping-delivery-policy" },
       { label: "7-Day Replacement", to: "/policies/return-exchange-policy" },

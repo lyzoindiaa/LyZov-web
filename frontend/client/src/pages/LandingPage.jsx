@@ -8,6 +8,8 @@ import FilterSidebar from "../components/product/FilterSidebar";
 import CategoryFilter from "../components/product/CategoryFilter";
 import { productService } from "../services/productService";
 import SEO from "../components/common/SEO";
+import FaqSection from "../components/common/FaqSection";
+import { STORE_FAQS, buildFaqJsonLd } from "../data/faqData";
 
 const sortOptions = [
   { label: "Recommended", value: "popular" },
@@ -135,24 +137,30 @@ const LandingPage = () => {
   const homeSchema = useMemo(() => {
     if (typeof window === "undefined") return null;
     const origin = window.location.origin;
+    const faqSchema = buildFaqJsonLd(STORE_FAQS);
     return {
       "@context": "https://schema.org",
-      "@type": "CollectionPage",
-      "@id": `${origin}/#storefront`,
-      name: "LyZov — India's Trusted Online Shopping Platform",
-      description:
-        "Discover curated, quality-checked products on LyZov across Spiritual God Idols, Fitness Gear, Electronics, Car & Home Accessories with Pan-India delivery.",
-      url: origin,
-      mainEntity: {
-        "@type": "ItemList",
-        numberOfItems: products.length,
-        itemListElement: products.slice(0, 12).map((prod, idx) => ({
-          "@type": "ListItem",
-          position: idx + 1,
-          url: `${origin}/product/${encodeURIComponent(prod.slug || prod._id)}`,
-          name: prod.title || prod.name,
-        })),
-      },
+      "@graph": [
+        {
+          "@type": "CollectionPage",
+          "@id": `${origin}/#storefront`,
+          name: "LyZov — India's Trusted Online Shopping Platform",
+          description:
+            "Discover curated, quality-checked products on LyZov across Spiritual God Idols, Fitness Gear, Electronics, Car & Home Accessories with Pan-India delivery.",
+          url: origin,
+          mainEntity: {
+            "@type": "ItemList",
+            numberOfItems: products.length,
+            itemListElement: products.slice(0, 12).map((prod, idx) => ({
+              "@type": "ListItem",
+              position: idx + 1,
+              url: `${origin}/product/${encodeURIComponent(prod.slug || prod._id)}`,
+              name: prod.title || prod.name,
+            })),
+          },
+        },
+        ...(faqSchema ? [faqSchema] : []),
+      ],
     };
   }, [products]);
 
@@ -389,6 +397,16 @@ const LandingPage = () => {
           </div>
         </div>
       </section>
+
+      {/* ── Storefront FAQ Section (AEO & GEO) ── */}
+      {showHero && (
+        <FaqSection
+          eyebrow="Shopping Help & Answers"
+          title="Frequently Asked Questions about LyZov"
+          subtitle="Direct answers on Pan-India delivery, Cash on Delivery, 7-day replacement, and quality checks."
+          faqs={STORE_FAQS}
+        />
+      )}
     </div>
   );
 };
