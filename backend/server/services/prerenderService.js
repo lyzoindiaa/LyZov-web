@@ -66,6 +66,64 @@ const POLICY_LINKS = [
   { path: "/policies/shipping-delivery-policy", label: "Shipping & Delivery Policy" },
 ];
 
+const STORE_FAQS = [
+  {
+    question: "What products can I buy on LyZov?",
+    answer:
+      "LyZov offers curated, hand-inspected products across Spiritual God Idols & Murtis, Fitness & Gym Accessories, Car Dashboard Decor, Electronics, and Home Essentials at direct pricing across India.",
+  },
+  {
+    question: "Does LyZov offer Cash on Delivery (COD) and UPI payments?",
+    answer:
+      "Yes. You can pay via Cash on Delivery (COD) or securely online using UPI, Credit/Debit Cards, and Net Banking through Razorpay with 256-bit SSL encryption.",
+  },
+  {
+    question: "How long does LyZov take to deliver orders in India?",
+    answer:
+      "Orders are quality-checked and dispatched within 24–48 business hours. Delivery typically takes 3–7 business days across 19,000+ serviceable Indian pincodes via Delhivery, Blue Dart, DTDC, and partner couriers.",
+  },
+  {
+    question: "What is LyZov's return and replacement policy?",
+    answer:
+      "LyZov provides a 7-day replacement window from the date of delivery for damaged, defective, or incorrect items. Simply request support from your order dashboard or contact our support team.",
+  },
+  {
+    question: "How can I track my LyZov order?",
+    answer:
+      "Once your order is shipped, you receive an AWB tracking ID via email and in your account dashboard. You can check live order progress anytime on the LyZov Track Order page.",
+  },
+];
+
+const buildFaqJsonLd = (faqs = []) => {
+  if (!Array.isArray(faqs) || faqs.length === 0) return null;
+  return {
+    "@type": "FAQPage",
+    mainEntity: faqs.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: item.answer,
+      },
+    })),
+  };
+};
+
+const renderFaqHtml = (faqs = [], heading = "Frequently Asked Questions") => {
+  if (!Array.isArray(faqs) || faqs.length === 0) return "";
+  return `<section class="boot-section" aria-label="${escapeHtml(heading)}">
+    <h2>${escapeHtml(heading)}</h2>
+    ${faqs
+      .map(
+        (item) =>
+          `<details style="margin:0.5rem 0;"><summary><strong>${escapeHtml(item.question)}</strong></summary><p>${escapeHtml(
+            item.answer
+          )}</p></details>`
+      )
+      .join("")}
+  </section>`;
+};
+
 const getIndexHtml = (indexHtmlPath) => {
   try {
     const stats = fs.statSync(indexHtmlPath);
@@ -80,8 +138,8 @@ const getIndexHtml = (indexHtmlPath) => {
 };
 
 const getBaseUrl = () => {
-  const rawBaseUrl = process.env.CLIENT_URL || "https://www.lyzov.com";
-  return rawBaseUrl.replace(/\/+$/, "");
+  const rawBaseUrl = (process.env.CLIENT_URL || "https://www.lyzov.com").trim().replace(/\/+$/, "");
+  return rawBaseUrl.replace(/^https?:\/\/lyzov\.com$/i, "https://www.lyzov.com");
 };
 
 const escapeHtml = (str) => {
@@ -430,6 +488,24 @@ const buildProductJsonLd = ({ product, reviews = [], baseUrl, canonicalUrl, meta
     });
   }
 
+  const productFaqs = [
+    {
+      question: `Is ${product.title} currently in stock on LyZov?`,
+      answer: inStock
+        ? `Yes, ${product.title} is currently in stock and available to order on LyZov for ₹${price} with Pan-India delivery.`
+        : `${product.title} is currently out of stock on LyZov.`,
+    },
+    {
+      question: `Can I order ${product.title} with Cash on Delivery (COD)?`,
+      answer: `Yes, Cash on Delivery (COD) as well as UPI, Credit/Debit Cards, and Net Banking via Razorpay are available for ${product.title} across serviceable Indian pincodes.`,
+    },
+    {
+      question: `What is the return policy for ${product.title}?`,
+      answer: `LyZov covers ${product.title} under our 7-day easy replacement policy for damaged, defective, or incorrect items.`,
+    },
+  ];
+  const productFaqSchema = buildFaqJsonLd(productFaqs);
+
   return {
     "@context": "https://schema.org",
     "@graph": [
@@ -509,6 +585,7 @@ const buildProductJsonLd = ({ product, reviews = [], baseUrl, canonicalUrl, meta
         "@type": "BreadcrumbList",
         itemListElement: breadcrumbItems,
       },
+      ...(productFaqSchema ? [productFaqSchema] : []),
     ],
   };
 };
@@ -886,6 +963,64 @@ const prerenderRoute = async (req, indexHtmlPath) => {
     };
   }
 
+  // About LyZov (Brand Story & GEO Trust Page)
+  if (pathname === "/about") {
+    const categories = await fetchTopCategories();
+    const canonicalUrl = `${baseUrl}/about`;
+    const title = "About LyZov — Curated Online Shopping Platform in India";
+    const description =
+      "Discover LyZov's story, hand-inspected quality promise, Cash on Delivery & Razorpay security, and tracked Pan-India delivery across 19,000+ pincodes.";
+    const faqSchema = buildFaqJsonLd(STORE_FAQS);
+    const jsonLd = {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "AboutPage",
+          "@id": `${canonicalUrl}#about`,
+          url: canonicalUrl,
+          name: title,
+          description,
+          mainEntity: { "@id": `${baseUrl}/#organization` },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Home", item: baseUrl },
+            { "@type": "ListItem", position: 2, name: "About LyZov", item: canonicalUrl },
+          ],
+        },
+        ...(faqSchema ? [faqSchema] : []),
+      ],
+    };
+    const detailHtml = `<section class="boot-section">
+      <h2>Why Shoppers Choose LyZov</h2>
+      <ul>
+        <li>Hand-inspected quality check before every dispatch.</li>
+        <li>Tracked Pan-India delivery across 19,000+ pincodes via Delhivery, Blue Dart, and DTDC.</li>
+        <li>Cash on Delivery (COD) plus 256-bit SSL secured UPI, Cards, and Net Banking via Razorpay.</li>
+        <li>7-day easy replacement support for damaged, defective, or mismatched items.</li>
+      </ul>
+    </section>${renderFaqHtml(STORE_FAQS, "Frequently Asked Questions about LyZov")}`;
+
+    return {
+      statusCode: 200,
+      html: applySeoToHtml(template, {
+        title,
+        description,
+        canonicalUrl,
+        robots: "index, follow",
+        jsonLd,
+        bodyHtml: renderPrerenderShell({
+          heading: "About LyZov — Curated, Quality-Checked Everyday Essentials",
+          lead: description,
+          breadcrumbs: [{ name: "Home", href: "/" }, { name: "About LyZov" }],
+          categories,
+          detailHtml,
+        }),
+      }),
+    };
+  }
+
   // Contact Support
   if (pathname === "/contact") {
     const categories = await fetchTopCategories();
@@ -946,7 +1081,30 @@ const prerenderRoute = async (req, indexHtmlPath) => {
       lead: description,
       categories,
       products,
+      detailHtml: renderFaqHtml(STORE_FAQS, "Frequently Asked Questions about LyZov"),
     });
+    const itemListSchema = buildItemListSchema({
+      baseUrl,
+      canonicalUrl: baseUrl,
+      name: title,
+      description,
+      products,
+    });
+    const faqSchema = buildFaqJsonLd(STORE_FAQS);
+    const homeGraphJsonLd = {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": itemListSchema["@type"],
+          "@id": itemListSchema["@id"],
+          name: itemListSchema.name,
+          description: itemListSchema.description,
+          url: itemListSchema.url,
+          mainEntity: itemListSchema.mainEntity,
+        },
+        ...(faqSchema ? [faqSchema] : []),
+      ],
+    };
     return {
       statusCode: 200,
       html: applySeoToHtml(template, {
@@ -954,13 +1112,7 @@ const prerenderRoute = async (req, indexHtmlPath) => {
         description,
         canonicalUrl: baseUrl,
         robots: "index, follow",
-        jsonLd: buildItemListSchema({
-          baseUrl,
-          canonicalUrl: baseUrl,
-          name: title,
-          description,
-          products,
-        }),
+        jsonLd: homeGraphJsonLd,
         bodyHtml,
       }),
     };

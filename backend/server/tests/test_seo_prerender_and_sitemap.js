@@ -11,6 +11,7 @@ const Review = require("../models/Review");
 const {
   buildSitemapXml,
   buildRobotsTxt,
+  buildLlmsTxt,
   escapeXml,
 } = require("../controllers/sitemapController");
 
@@ -212,5 +213,28 @@ describe("SEO Sitemap, Robots & Prerender Suite", () => {
       Category.findOne = origCatFindOne;
       Review.find = origRevFind;
     }
+  });
+
+  test("SEO-06: AEO/GEO llms.txt, /about AboutPage + FAQPage, and Product FAQPage JSON-LD", async () => {
+    const llms = buildLlmsTxt({
+      baseUrl: "https://www.lyzov.com",
+      categories: [{ slug: "god-idol", name: "God Idols & Murtis" }],
+      products: [{ slug: "krishna-idol", title: "Krishna Idol", price: 499, discountPrice: 299, stock: 5 }],
+    });
+    assert.ok(llms.includes("# LyZov"));
+    assert.ok(llms.includes("https://www.lyzov.com/category/god-idol"));
+    assert.ok(llms.includes("https://www.lyzov.com/product/krishna-idol"));
+    assert.ok(llms.includes("₹299"));
+
+    const aboutRes = await prerenderRoute({ path: "/about", query: {} }, TEMPLATE_PATH);
+    assert.strictEqual(aboutRes.statusCode, 200);
+    assert.ok(aboutRes.html.includes('href="https://www.lyzov.com/about"'));
+    assert.ok(aboutRes.html.includes('"@type": "AboutPage"'));
+    assert.ok(aboutRes.html.includes('"@type": "FAQPage"'));
+
+    const homeRes = await prerenderRoute({ path: "/", query: {} }, TEMPLATE_PATH);
+    assert.strictEqual(homeRes.statusCode, 200);
+    assert.ok(homeRes.html.includes('"@type": "FAQPage"'));
+    assert.ok(homeRes.html.includes("Frequently Asked Questions about LyZov"));
   });
 });

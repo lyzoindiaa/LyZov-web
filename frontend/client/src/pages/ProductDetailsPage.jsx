@@ -34,6 +34,8 @@ import ProductGrid from "../components/product/ProductGrid";
 import QuantityStepper from "../components/ui/QuantityStepper";
 import ExpandableText from "../components/ui/ExpandableText";
 import SEO from "../components/common/SEO";
+import FaqSection from "../components/common/FaqSection";
+import { buildProductFaqs, buildFaqJsonLd } from "../data/faqData";
 import { optimizeCloudinaryUrl } from "../utils/imageOptimizer";
 import { toast } from "react-toastify";
 
@@ -501,6 +503,9 @@ const ProductDetailsPage = () => {
     { name: product.title, url: canonicalUrl },
   ];
 
+  const productFaqs = buildProductFaqs(product, finalPrice, stock);
+  const productFaqSchema = buildFaqJsonLd(productFaqs);
+
   const productSchema = {
     "@context": "https://schema.org",
     "@graph": [
@@ -585,6 +590,7 @@ const ProductDetailsPage = () => {
           item: crumb.url,
         })),
       },
+      ...(productFaqSchema ? [productFaqSchema] : []),
     ],
   };
 
@@ -1530,6 +1536,16 @@ const ProductDetailsPage = () => {
               </div>
             </div>
           )}
+        </div>
+
+        {/* Product FAQ Section (AEO & GEO) */}
+        <div style={{ marginTop: "2.5rem" }}>
+          <FaqSection
+            eyebrow="Product Q&A"
+            title="Common Questions About This Product"
+            faqs={productFaqs}
+            compact
+          />
         </div>
 
         {/* Related Products */}

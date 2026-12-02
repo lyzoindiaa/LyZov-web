@@ -4,9 +4,11 @@ Allow: /shop
 Allow: /products
 Allow: /product/
 Allow: /category/
+Allow: /about
 Allow: /policies/
 Allow: /contact
 Allow: /track
+Allow: /llms.txt
 
 Disallow: /dashboard/
 Disallow: /admin/
