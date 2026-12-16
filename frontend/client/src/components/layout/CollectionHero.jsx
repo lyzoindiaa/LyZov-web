@@ -1,36 +1,33 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import heroBannerAppliances from "../../assets/hero-banner-appliances.webp";
-import heroBannerCouple from "../../assets/hero-banner-couple.webp";
-import heroBannerLifestyle from "../../assets/hero-banner-lifestyle.webp";
+import heroBannerAppliances from "../../assets/hero-banner-appliances.jpg";
+import heroBannerLifestyle from "../../assets/hero-banner-lifestyle.jpg";
+import heroBannerCouple from "../../assets/hero-banner-couple.jpg";
 
 const AUTO_ADVANCE_MS = 5000;
 
 const carouselSlides = [
   {
     id: "kitchen-home-appliances",
-    title: "Everything You Love, Now on LyZov — Kitchen, Home, Cooling & Small Appliances",
+    title: "Smart Kitchen & Home Upgrade — Upgrade Your Home, Smartly & Effortlessly on LyZov",
     image: heroBannerAppliances,
     to: "/shop",
-    backdrop: "#f6efe8",
-    fit: "object-contain",
-  },
-  {
-    id: "everyday-essentials",
-    title: "Everything You Love, Now on LyZov — Upto 35% OFF on first order — Furniture, Fashion, Electronics, Grocery, Beauty & Fitness",
-    image: heroBannerCouple,
-    to: "/shop",
-    backdrop: "linear-gradient(90deg, #ead7eb 0%, #f5ece8 50%, #fbdcc4 100%)",
-    fit: "object-contain",
+    backdrop: "#fbf4eb",
   },
   {
     id: "toys-idols-electronics",
-    title: "Everything You Love, Now on LyZov — Kids Toys, Idols & Gifts, Electronics",
+    title: "Kids Toys, Gifts & Electronics — Everything You Love, Now on LyZov",
     image: heroBannerLifestyle,
     to: "/shop",
     backdrop: "#fdf1e7",
-    fit: "object-cover object-[center_26%]",
+  },
+  {
+    id: "everyday-essentials",
+    title: "Biggest Sale of the Season — Everything You Love on LyZov",
+    image: heroBannerCouple,
+    to: "/shop",
+    backdrop: "linear-gradient(90deg, #ead7eb 0%, #f5ece8 50%, #fbdcc4 100%)",
   },
 ];
 
@@ -81,7 +78,7 @@ function CollectionHero() {
             <Link
               key={slide.id}
               to={slide.to}
-              className="w-full shrink-0 block select-none aspect-[2.85/1] max-h-[380px] overflow-hidden"
+              className="w-full shrink-0 block select-none"
               style={{ background: slide.backdrop }}
               aria-label={slide.title}
               tabIndex={index === activeSlide ? 0 : -1}
@@ -89,17 +86,19 @@ function CollectionHero() {
               <img
                 src={slide.image}
                 alt={slide.title}
+                width={1024}
+                height={283}
                 loading={index === 0 ? "eager" : "lazy"}
                 decoding="async"
                 fetchPriority={index === 0 ? "high" : "auto"}
-                className={`w-full h-full mx-auto block ${slide.fit || "object-contain"}`}
+                className="w-full h-auto max-h-[420px] object-contain mx-auto block"
               />
             </Link>
           ))}
         </div>
       </div>
 
-      {/* Circular White Edge Arrows (Matches Desktop Screenshot) */}
+      {/* Circular White Edge Arrows */}
       {slideCount > 1 && (
         <>
           <button
@@ -120,7 +119,7 @@ function CollectionHero() {
             <ChevronRight size={18} />
           </button>
 
-          <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/25 backdrop-blur-xs">
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/25 backdrop-blur-xs">
             {carouselSlides.map((slide, idx) => (
               <button
                 key={slide.id}
