@@ -419,7 +419,7 @@ const Navbar = () => {
       {/* ── DESKTOP CATEGORY STRIP ROW ── */}
       {!isAdmin && !isSeller && (
         <div className="hidden md:block bg-white dark:bg-[#161224]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-center gap-6 lg:gap-8 overflow-x-auto no-scrollbar">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-start xl:justify-center gap-4 lg:gap-7 overflow-x-auto no-scrollbar">
             {navCategories.map((cat) => {
               const Icon = getCategoryIcon(`${cat.id} ${cat.name}`);
               const active = String(activeCategorySlug).toLowerCase() === String(cat.id).toLowerCase();

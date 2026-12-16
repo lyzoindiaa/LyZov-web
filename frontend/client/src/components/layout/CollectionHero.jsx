@@ -14,6 +14,7 @@ const carouselSlides = [
     image: heroBannerAppliances,
     to: "/shop",
     backdrop: "#f6efe8",
+    fit: "object-contain",
   },
   {
     id: "everyday-essentials",
@@ -21,6 +22,7 @@ const carouselSlides = [
     image: heroBannerCouple,
     to: "/shop",
     backdrop: "linear-gradient(90deg, #ead7eb 0%, #f5ece8 50%, #fbdcc4 100%)",
+    fit: "object-contain",
   },
   {
     id: "toys-idols-electronics",
@@ -28,6 +30,7 @@ const carouselSlides = [
     image: heroBannerLifestyle,
     to: "/shop",
     backdrop: "#fdf1e7",
+    fit: "object-cover object-[center_26%]",
   },
 ];
 
@@ -78,7 +81,7 @@ function CollectionHero() {
             <Link
               key={slide.id}
               to={slide.to}
-              className="w-full shrink-0 block select-none"
+              className="w-full shrink-0 block select-none aspect-[2.85/1] max-h-[380px] overflow-hidden"
               style={{ background: slide.backdrop }}
               aria-label={slide.title}
               tabIndex={index === activeSlide ? 0 : -1}
@@ -89,7 +92,7 @@ function CollectionHero() {
                 loading={index === 0 ? "eager" : "lazy"}
                 decoding="async"
                 fetchPriority={index === 0 ? "high" : "auto"}
-                className="w-full h-auto max-h-[380px] object-contain mx-auto block"
+                className={`w-full h-full mx-auto block ${slide.fit || "object-contain"}`}
               />
             </Link>
           ))}
