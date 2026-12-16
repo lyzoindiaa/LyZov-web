@@ -1,5 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const hasLocalBackendEnv = fs.existsSync(path.resolve(__dirname, "../../backend/server/.env"));
+const apiProxyTarget =
+  process.env.VITE_API_PROXY_TARGET ||
+  (hasLocalBackendEnv ? "http://localhost:5000" : "https://www.lyzov.com");
 
 const gscVerificationPlugin = () => ({
   name: "lyzov-gsc-verification-meta",
@@ -39,11 +48,13 @@ const analyticsPlugin = () => ({
 export default defineConfig({
   plugins: [react(), gscVerificationPlugin(), analyticsPlugin()],
   server: {
+    host: true,
     port: 5173,
     proxy: {
       "/api": {
-        target: "http://localhost:5000",
+        target: apiProxyTarget,
         changeOrigin: true,
+        secure: true,
       },
     },
   },

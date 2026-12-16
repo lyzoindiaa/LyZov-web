@@ -2,54 +2,109 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import {
-  Search, ShoppingBag, Heart, User, Menu, X,
-  ChevronDown, LogOut, LayoutDashboard, Settings,
-  Tag, SunMedium, MoonStar, FolderPlus, PackagePlus, ShoppingCart, Mail, Truck, Crown
+  Search,
+  Heart,
+  User,
+  Menu,
+  X,
+  ChevronDown,
+  LogOut,
+  LayoutDashboard,
+  Settings,
+  Tag,
+  FolderPlus,
+  PackagePlus,
+  ShoppingCart,
+  Mail,
+  Crown,
+  MapPin,
+  Bell,
+  Coins,
+  Sparkles,
+  Dumbbell,
+  Flame,
+  Car,
+  Gem,
+  Cpu,
+  Shirt,
+  Percent,
+  ShoppingBag,
 } from "lucide-react";
-import { toggleMobileMenu, closeMobileMenu, toggleTheme, setSearchDraft } from "../../features/ui/uiSlice";
+import {
+  toggleMobileMenu,
+  closeMobileMenu,
+  setSearchDraft,
+} from "../../features/ui/uiSlice";
 import { openMiniCart } from "../../features/cart/cartSlice";
 import { logoutUser } from "../../features/auth/authSlice";
 import { categoryService } from "../../services/categoryService";
 import ThemeToggle from "../ui/ThemeToggle";
 import Logo from "../ui/Logo";
-import { toast } from "react-toastify";
 import { markCollectionHeroSeen } from "../../utils/collectionHero";
 
-/* ── Helper sub-components ─────────────────────────────────── */
+const getCategoryIcon = (text = "") => {
+  const norm = String(text).toLowerCase();
+  if (norm.includes("god") || norm.includes("idol") || norm.includes("puja") || norm.includes("temple")) return Sparkles;
+  if (norm.includes("fitness") || norm.includes("gym") || norm.includes("gripper") || norm.includes("sport")) return Dumbbell;
+  if (norm.includes("battery") || norm.includes("diya") || norm.includes("led") || norm.includes("light") || norm.includes("sensor")) return Flame;
+  if (norm.includes("car") || norm.includes("auto") || norm.includes("bike")) return Car;
+  if (norm.includes("showpiece") || norm.includes("figurine") || norm.includes("decor")) return Gem;
+  if (norm.includes("electronic") || norm.includes("appliance") || norm.includes("mobile") || norm.includes("gadget")) return Cpu;
+  if (norm.includes("men") || norm.includes("fashion") || norm.includes("apparel")) return Shirt;
+  return ShoppingBag;
+};
+
+const MOBILE_BUBBLE_STYLES = [
+  "bg-[#EFE8FA] text-[#5B2D90]",
+  "bg-[#E3F2FD] text-[#1D4ED8]",
+  "bg-[#FFF3E0] text-[#C2410C]",
+  "bg-[#FCE7F3] text-[#BE185D]",
+  "bg-[#DCFCE7] text-[#15803D]",
+  "bg-[#FEF9C3] text-[#A16207]",
+];
+
+const fallbackCategories = [
+  { id: "accessories-showpiece-and-figurine-god-idol", name: "God Idols" },
+  { id: "accessories-fitness-accessories", name: "Fitness & Gym" },
+  { id: "electronics-battery-oprated", name: "LED & Diyas" },
+  { id: "accessories-car-accessories", name: "Car Decor" },
+  { id: "accessories-showpiece-and-figurine", name: "Showpieces" },
+  { id: "electronics", name: "Electronics" },
+];
+
+const LyZovBrandMark = ({ compact = false }) => (
+  <Logo
+    size="xs"
+    style={{ height: compact ? "34px" : "44px", width: "auto" }}
+    className="shrink-0"
+  />
+);
+
 const DropItem = ({ to, icon: Icon, children, accent }) => (
   <Link
     to={to}
-    style={{
-      display: "flex", alignItems: "center", gap: "0.5rem",
-      padding: "0.5rem 0.75rem", borderRadius: "0.625rem",
-      fontSize: "0.75rem", fontWeight: accent ? 700 : 500,
-      color: accent ? "var(--accent)" : "var(--ink-muted)",
-      textDecoration: "none", transition: "all 0.15s",
-    }}
-    onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--bg-raised)"; if (!accent) e.currentTarget.style.color = "var(--ink)"; }}
-    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = ""; if (!accent) e.currentTarget.style.color = "var(--ink-muted)"; }}
+    className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs no-underline transition-colors hover:bg-slate-100 dark:hover:bg-purple-950/60 ${
+      accent
+        ? "font-bold text-[#5B2D90] dark:text-purple-300"
+        : "font-medium text-slate-600 dark:text-slate-300"
+    }`}
   >
     {Icon && <Icon size={13} />}
     {children}
   </Link>
 );
 
-const MobileNavLink = ({ to, children, accent }) => (
+const MobileNavLink = ({ to, children, accent, onClick }) => (
   <Link
     to={to}
-    style={{
-      padding: "0.625rem 0.75rem", borderRadius: "0.75rem",
-      fontSize: "0.875rem", fontWeight: 600,
-      color: accent ? "var(--accent)" : "var(--ink)",
-      textDecoration: "none", transition: "background 0.15s",
-    }}
-    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "var(--bg-raised)"}
-    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = ""}
+    onClick={onClick}
+    className={`px-3 py-2.5 rounded-xl text-sm font-semibold no-underline transition-colors hover:bg-slate-100 dark:hover:bg-purple-950/50 ${
+      accent ? "text-[#5B2D90] dark:text-purple-300" : "text-slate-800 dark:text-slate-100"
+    }`}
   >
     {children}
   </Link>
 );
-
 
 const Navbar = () => {
   const dispatch = useDispatch();
@@ -57,14 +112,18 @@ const Navbar = () => {
   const location = useLocation();
 
   const [categories, setCategories] = useState([]);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [catMenuOpen, setCatMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
-  const catRef = useRef(null);
   const userRef = useRef(null);
+
+  const { isMobileMenuOpen, theme } = useSelector((s) => s.ui);
+  const { totalItems } = useSelector((s) => s.cart);
+  const { isAuthenticated, user } = useSelector((s) => s.auth);
+
+  const isAdmin = isAuthenticated && user?.role === "admin";
+  const isSeller = isAuthenticated && user?.role === "seller";
 
   const categoryTree = useMemo(() => {
     const l1 = categories.filter((c) => (c.level || 1) === 1);
@@ -74,25 +133,30 @@ const Navbar = () => {
         return p === parentId.toString();
       });
 
-    return l1.map((root) => {
-      const subcats = getChildren(root._id);
-      return {
-        ...root,
-        children: subcats.map((sub) => ({
-          ...sub,
-          children: getChildren(sub._id),
-        })),
-      };
-    });
+    return l1.map((root) => ({
+      ...root,
+      children: getChildren(root._id),
+    }));
   }, [categories]);
 
-  const { isMobileMenuOpen, theme } = useSelector((s) => s.ui);
-  const { totalItems } = useSelector((s) => s.cart);
-  const { isAuthenticated, user } = useSelector((s) => s.auth);
+  const navCategories = useMemo(() => {
+    if (!categories || categories.length === 0) return fallbackCategories;
+    const mapped = categories.map((c) => ({
+      id: c.slug || c._id,
+      name: c.name,
+      level: c.level || 1,
+    }));
+    mapped.sort((a, b) => (b.level || 1) - (a.level || 1));
+    return mapped.slice(0, 6);
+  }, [categories]);
 
-  const isAdmin = isAuthenticated && user?.role === "admin";
-  const isSeller = isAuthenticated && user?.role === "seller";
-  const canAccessSeller = isAdmin || isSeller;
+  const urlParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const activeCategorySlug = useMemo(() => {
+    if (location.pathname.startsWith("/category/")) {
+      return decodeURIComponent(location.pathname.replace("/category/", "").split("/")[0] || "");
+    }
+    return urlParams.get("category") || "";
+  }, [location.pathname, urlParams]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -104,30 +168,27 @@ const Navbar = () => {
       .then((res) => {
         if (res?.data?.length > 0) setCategories(res.data);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
-    const h = () => setScrolled(window.scrollY > 10);
+    const h = () => setScrolled(window.scrollY > 8);
     window.addEventListener("scroll", h);
     return () => window.removeEventListener("scroll", h);
   }, []);
 
   useEffect(() => {
-    setSearchOpen(false);
-    setUserMenuOpen(false);
-    setCatMenuOpen(false);
-    dispatch(closeMobileMenu());
-  }, [location.pathname]);
+    const q = new URLSearchParams(location.search).get("search") || "";
+    setSearchTerm(q);
+  }, [location.search]);
 
-  // Live-draft sync — no auto-navigate; submit is handled explicitly
   useEffect(() => {
-    dispatch(setSearchDraft(searchTerm.trim()));
-  }, [searchTerm, dispatch]);
+    setUserMenuOpen(false);
+    dispatch(closeMobileMenu());
+  }, [location.pathname, dispatch]);
 
   useEffect(() => {
     const h = (e) => {
-      if (catRef.current && !catRef.current.contains(e.target)) setCatMenuOpen(false);
       if (userRef.current && !userRef.current.contains(e.target)) setUserMenuOpen(false);
     };
     document.addEventListener("mousedown", h);
@@ -139,22 +200,17 @@ const Navbar = () => {
     const q = searchTerm.trim();
     if (q) {
       markCollectionHeroSeen();
-      navigate(`/shop?search=${encodeURIComponent(q)}`);
       dispatch(setSearchDraft(""));
-      setSearchOpen(false);
-      setSearchTerm("");
+      navigate(`/shop?search=${encodeURIComponent(q)}`);
+      dispatch(closeMobileMenu());
+    } else if (location.search.includes("search=")) {
+      clearSearch();
     }
-  };
-
-  const handleSearchChange = (value) => {
-    setSearchTerm(value);
-    dispatch(setSearchDraft(value));
   };
 
   const clearSearch = () => {
     setSearchTerm("");
     dispatch(setSearchDraft(""));
-    // If on shop page with an active search param, strip it
     if (location.search.includes("search=")) {
       const next = new URLSearchParams(location.search);
       next.delete("search");
@@ -170,584 +226,431 @@ const Navbar = () => {
 
   return (
     <header
-      style={{
-        position: "sticky", top: 0, zIndex: 50, width: "100%",
-        backgroundColor: scrolled ? "var(--glass-bg)" : "var(--bg)",
-        backdropFilter: "blur(16px)",
-        WebkitBackdropFilter: "blur(16px)",
-        borderBottom: "1px solid var(--border)",
-        boxShadow: scrolled ? "var(--shadow-sm)" : "none",
-        transition: "background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease",
-      }}
+      className={`sticky top-0 z-50 w-full bg-white dark:bg-[#161224] transition-shadow ${
+        scrolled ? "shadow-md" : "border-b border-slate-200/80 dark:border-purple-900/40"
+      }`}
     >
-      <div className="container-page flex w-full min-h-[4rem] items-center justify-between gap-2 sm:gap-4 py-2 lg:gap-4 xl:gap-8 lg:py-2.5">
-
-        {/* Left: Brand & Navigation */}
-        <div className="flex min-w-0 items-center gap-3 sm:gap-5 lg:gap-4 xl:gap-7">
-          <button
-            onClick={() => dispatch(toggleMobileMenu())}
-            className="btn-icon lg:hidden"
-            aria-label="Open menu"
-          >
-            {isMobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-          </button>
-
-          <Logo size="nav" className="navbar-logo shrink-0" />
-
-          <span style={{ color: "var(--border)", fontSize: "1.25rem", userSelect: "none" }} className="hidden xl:inline">|</span>
-
-          {/* Nav Links */}
-          <nav className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-sm font-medium">
-            {isAdmin ? (
-              <>
-                <Link to="/admin" className="nav-link-animated" style={{ color: "var(--accent)", fontWeight: 700, display: "flex", alignItems: "center", gap: "0.375rem" }}>
-                  <Crown size={14} className="text-amber-500" /> Admin Console
-                </Link>
-                {/* [SINGLE-SELLER MODE] <Link to="/admin/sellers" className="nav-link-animated">Sellers</Link> */}
-                <Link to="/admin/customers" className="nav-link-animated">Customers</Link>
-              </>
-            ) : isSeller ? (
-              <>
-                <Link to="/seller/categories" className="nav-link-animated" style={{ color: "var(--accent)", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.375rem" }}>
-                  <FolderPlus size={14} /> Manage Categories
-                </Link>
-                <Link to="/seller/products" className="nav-link-animated" style={{ display: "flex", alignItems: "center", gap: "0.375rem" }}>
-                  <PackagePlus size={14} /> Manage Products
-                </Link>
-                <Link to="/seller/orders" className="nav-link-animated" style={{ display: "flex", alignItems: "center", gap: "0.375rem" }}>
-                  <ShoppingCart size={14} /> Orders
-                </Link>
-                <Link to="/seller" className="nav-link-animated">Dashboard</Link>
-              </>
-            ) : (
-              <>
-                <Link to="/" className="nav-link-animated">Home</Link>
-                <Link to="/shop?sort=popular" className="nav-link-animated hidden xl:inline-block">Featured</Link>
-
-                {/* Categories Dropdown & Mega-Menu */}
-                <div style={{ position: "relative" }} ref={catRef}>
-                  <button
-                    onClick={() => setCatMenuOpen((v) => !v)}
-                    style={{ display: "flex", alignItems: "center", gap: "0.25rem", fontSize: "inherit", fontWeight: 500, color: catMenuOpen ? "var(--ink)" : "var(--ink-muted)", background: "none", border: "none", cursor: "pointer", transition: "color 0.2s" }}
-                  >
-                    <span>Categories</span>
-                    <ChevronDown size={13} style={{ transition: "transform 0.2s", transform: catMenuOpen ? "rotate(180deg)" : "none", color: "var(--ink-subtle)" }} />
-                  </button>
-
-                  {catMenuOpen && (
-                    <div
-                      style={{
-                        position: "absolute",
-                        top: "calc(100% + 0.75rem)",
-                        left: "max(-8rem, min(0px, calc(50vw - 24rem)))",
-                        width: "min(46rem, calc(100vw - 2rem))",
-                        borderRadius: "1.25rem",
-                        backgroundColor: "var(--surface)",
-                        border: "1px solid var(--border)",
-                        padding: "1.25rem",
-                        boxShadow: "var(--shadow-xl)",
-                        zIndex: 50,
-                        animation: "fadeIn 0.18s ease",
-                      }}
-                    >
-                      {/* Mega Menu Top Header */}
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingBottom: "0.75rem", borderBottom: "1px solid var(--border)", marginBottom: "1rem" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                          <Tag size={15} style={{ color: "var(--accent)" }} />
-                          <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--ink)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                            Product Categories
-                          </span>
-                        </div>
-                        <Link
-                          to="/shop"
-                          onClick={() => setCatMenuOpen(false)}
-                          style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--accent)", textDecoration: "none" }}
-                        >
-                          All Products →
-                        </Link>
-                      </div>
-
-                      {/* Mega Menu Columns */}
-                      {categoryTree.length > 0 ? (
-                        <div
-                          style={{
-                            display: "grid",
-                            gridTemplateColumns: `repeat(${Math.min(Math.max(categoryTree.length, 1), 4)}, minmax(0, 1fr))`,
-                            gap: "1.25rem",
-                          }}
-                        >
-                          {categoryTree.map((root) => (
-                            <div key={root._id} style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                              {/* Level 1 Category Header */}
-                              <Link
-                                to={`/category/${encodeURIComponent(root.slug || root._id)}`}
-                                onClick={() => setCatMenuOpen(false)}
-                                style={{
-                                  fontSize: "0.875rem",
-                                  fontWeight: 700,
-                                  color: "var(--ink)",
-                                  textDecoration: "none",
-                                  paddingBottom: "0.35rem",
-                                  borderBottom: "1.5px solid var(--border)",
-                                  transition: "color 0.15s",
-                                }}
-                                onMouseEnter={(e) => (e.currentTarget.style.color = "var(--accent)")}
-                                onMouseLeave={(e) => (e.currentTarget.style.color = "var(--ink)")}
-                              >
-                                {root.name}
-                              </Link>
-
-                              {/* Subcategories (L2) and Items (L3) */}
-                              {root.children && root.children.length > 0 ? (
-                                <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
-                                  {root.children.map((sub) => (
-                                    <div key={sub._id} style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
-                                      <Link
-                                        to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
-                                        onClick={() => setCatMenuOpen(false)}
-                                        style={{
-                                          fontSize: "0.75rem",
-                                          fontWeight: 600,
-                                          color: "var(--ink-muted)",
-                                          textDecoration: "none",
-                                          transition: "color 0.15s",
-                                        }}
-                                        onMouseEnter={(e) => (e.currentTarget.style.color = "var(--accent)")}
-                                        onMouseLeave={(e) => (e.currentTarget.style.color = "var(--ink-muted)")}
-                                      >
-                                        {sub.name}
-                                      </Link>
-
-                                      {/* Level 3 Items */}
-                                      {sub.children && sub.children.length > 0 && (
-                                        <div style={{ display: "flex", flexDirection: "column", gap: "0.15rem", paddingLeft: "0.5rem" }}>
-                                          {sub.children.slice(0, 4).map((item) => (
-                                            <Link
-                                              key={item._id}
-                                              to={`/category/${encodeURIComponent(item.slug || item._id)}`}
-                                              onClick={() => setCatMenuOpen(false)}
-                                              style={{
-                                                fontSize: "0.6875rem",
-                                                color: "var(--ink-subtle)",
-                                                textDecoration: "none",
-                                                transition: "color 0.15s",
-                                              }}
-                                              onMouseEnter={(e) => (e.currentTarget.style.color = "var(--ink)")}
-                                              onMouseLeave={(e) => (e.currentTarget.style.color = "var(--ink-subtle)")}
-                                            >
-                                              • {item.name}
-                                            </Link>
-                                          ))}
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <Link
-                                  to={`/category/${encodeURIComponent(root.slug || root._id)}`}
-                                  onClick={() => setCatMenuOpen(false)}
-                                  style={{ fontSize: "0.6875rem", color: "var(--ink-subtle)", textDecoration: "none" }}
-                                >
-                                  Browse collection
-                                </Link>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div style={{ padding: "1rem", textAlign: "center", fontSize: "0.75rem", color: "var(--ink-subtle)" }}>
-                          No categories found
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <Link to="/shop" className="nav-link-animated">All Products</Link>
-                <Link to="/track" className="nav-link-animated" style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
-                  <Truck size={13} />
-                  <span className="hidden xl:inline">Track Order</span>
-                  <span className="xl:hidden">Track</span>
-                </Link>
-                <Link to="/contact" className="nav-link-animated hidden xl:inline-block">Contact</Link>
-
-                {/* Shop CTA */}
-                <Link
-                  to="/shop"
-                  className="hidden xl:inline-flex items-center gap-1.5"
-                  style={{
-                    padding: "0.4rem 0.875rem",
-                    background: "var(--accent)",
-                    color: "#fff",
-                    borderRadius: "9999px",
-                    fontSize: "0.75rem",
-                    fontWeight: 700,
-                    textDecoration: "none",
-                    transition: "all 0.2s cubic-bezier(0.22,1,0.36,1)",
-                    boxShadow: "var(--shadow-xs)",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-hover)"; e.currentTarget.style.transform = "scale(1.04)"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = "var(--accent)"; e.currentTarget.style.transform = ""; }}
-                >
-                  <ShoppingBag size={12} /> Shop
-                </Link>
-              </>
-            )}
-          </nav>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-
-          {/* Search Trigger */}
-          <button
-            onClick={() => setSearchOpen((v) => !v)}
-            className="btn-icon"
-            aria-label="Search"
-          >
-            <Search size={19} />
-          </button>
-
-          {/* Cart & Wishlist — ONLY shown for non-admin users */}
-          {!isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={handleCartClick}
-                className="btn-icon relative"
-                aria-label="Cart"
-              >
-                <ShoppingBag size={19} />
-                {totalItems > 0 && (
-                  <span className="cart-badge-pulse absolute top-1 -right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-black dark:bg-amber-500 text-[10px] font-bold text-white dark:text-black shadow-soft">
-                    {totalItems > 9 ? "9+" : totalItems}
-                  </span>
-                )}
-              </button>
-
-              <Link
-                to={isAuthenticated ? "/dashboard/wishlist" : "/login"}
-                className="btn-icon hidden sm:flex"
-                aria-label="Wishlist"
-              >
-                <Heart size={19} />
-              </Link>
-            </>
-          )}
-
-          {/* Universal Dark / Light Mode Toggle Button */}
-          <ThemeToggle size={18} />
-
-          {/* Account / Login */}
-          <div className="relative" ref={userRef}>
-            {isAuthenticated ? (
-              <>
-                <button
-                  onClick={() => setUserMenuOpen((v) => !v)}
-                  style={{
-                    display: "flex", alignItems: "center", gap: "0.5rem",
-                    padding: "0.45rem 0.875rem 0.45rem 0.5rem",
-                    borderRadius: "9999px",
-                    border: "1.5px solid var(--border)",
-                    backgroundColor: "var(--surface)",
-                    color: "var(--ink)",
-                    cursor: "pointer",
-                    transition: "all 0.2s",
-                    fontSize: "0.8125rem",
-                    fontWeight: 600,
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--border-hover)"; e.currentTarget.style.backgroundColor = "var(--bg-raised)"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--border)"; e.currentTarget.style.backgroundColor = "var(--surface)"; }}
-                >
-                  <div
-                    style={{
-                      width: "1.75rem", height: "1.75rem",
-                      borderRadius: "9999px",
-                      background: "linear-gradient(135deg, var(--accent), var(--accent-hover))",
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      fontSize: "0.6875rem", fontWeight: 800, color: "#fff",
-                      flexShrink: 0,
-                    }}
-                  >
-                    {user?.name?.[0]?.toUpperCase() || "U"}
-                  </div>
-                  <span className="hidden sm:inline" style={{ maxWidth: "80px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{user?.name?.split(" ")[0]}</span>
-                  <ChevronDown size={12} style={{ color: "var(--ink-subtle)", transition: "transform 0.2s", transform: userMenuOpen ? "rotate(180deg)" : "none" }} />
-                </button>
-
-                {userMenuOpen && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      right: 0,
-                      top: "calc(100% + 0.5rem)",
-                      width: "min(14rem, calc(100vw - 2rem))",
-                      borderRadius: "1rem",
-                      backgroundColor: "var(--surface)",
-                      border: "1px solid var(--border)",
-                      padding: "0.375rem",
-                      boxShadow: "var(--shadow-lg)",
-                      zIndex: 50,
-                      animation: "fadeIn 0.18s ease",
-                    }}
-                  >
-                    <div style={{ padding: "0.625rem 0.75rem", borderBottom: "1px solid var(--border)", marginBottom: "0.25rem" }}>
-                      <p style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{user?.name}</p>
-                      <p style={{ fontSize: "11px", color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{user?.email}</p>
-                    </div>
-                    {isAdmin && (
-                      <>
-                        <DropItem to="/admin" icon={Crown} accent>{"Super Admin Console"}</DropItem>
-                        {/* [SINGLE-SELLER MODE] <DropItem to="/admin/sellers" icon={FolderPlus}>{"Manage Sellers"}</DropItem> */}
-                        <DropItem to="/admin/customers" icon={LayoutDashboard}>{"Manage Customers"}</DropItem>
-                      </>
-                    )}
-                    {isSeller && (
-                      <>
-                        <DropItem to="/seller/categories" icon={FolderPlus} accent>{"Manage Categories"}</DropItem>
-                        <DropItem to="/seller/products" icon={PackagePlus} accent>{"Manage Products"}</DropItem>
-                        <DropItem to="/seller" icon={Settings}>{"Seller Overview"}</DropItem>
-                      </>
-                    )}
-                    {!isAdmin && !isSeller && (
-                      <>
-                        <DropItem to="/dashboard" icon={LayoutDashboard}>{"My Dashboard"}</DropItem>
-                        <DropItem to="/dashboard/orders" icon={Tag}>{"My Orders"}</DropItem>
-                        <DropItem to="/dashboard/wishlist" icon={Heart}>{"Wishlist"}</DropItem>
-                        <DropItem to="/dashboard/emails" icon={Mail}>{"Email History"}</DropItem>
-                        <DropItem to="/dashboard/support" icon={Mail}>{"Help & Support"}</DropItem>
-                      </>
-                    )}
-                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: "0.25rem", marginTop: "0.25rem" }}>
-                      <button onClick={() => dispatch(logoutUser())} style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.5rem 0.75rem", borderRadius: "0.625rem", fontSize: "0.75rem", color: "var(--red)", background: "none", border: "none", cursor: "pointer", transition: "background 0.15s", width: "100%", textAlign: "left" }}
-                        onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "var(--red-bg)"}
-                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = ""}
-                      >
-                        <LogOut size={13} /> Log Out
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <Link
-                to="/login"
-                id="navbar-signin-btn"
-                style={{
-                  fontSize: "0.8125rem",
-                  fontWeight: 700,
-                  color: "var(--ink)",
-                  textDecoration: "none",
-                  padding: "0.45rem 0.95rem",
-                  borderRadius: "9999px",
-                  border: "1.5px solid var(--border)",
-                  backgroundColor: "var(--surface)",
-                  transition: "all 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "0.4rem",
-                  whiteSpace: "nowrap",
-                  boxShadow: "var(--shadow-sm)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "var(--accent)";
-                  e.currentTarget.style.backgroundColor = "var(--bg-raised)";
-                  e.currentTarget.style.transform = "translateY(-1px)";
-                  e.currentTarget.style.boxShadow = "var(--shadow-md)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "var(--border)";
-                  e.currentTarget.style.backgroundColor = "var(--surface)";
-                  e.currentTarget.style.transform = "translateY(0)";
-                  e.currentTarget.style.boxShadow = "var(--shadow-sm)";
-                }}
-              >
-                <User size={14} style={{ color: "var(--accent)" }} />
-                <span>Sign In</span>
-              </Link>
-            )}
+      {/* ── DESKTOP TOP PURPLE UTILITY BAR ── */}
+      <div className="hidden md:block bg-[#5B2D90] text-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-8 flex items-center justify-between text-[11px] font-medium">
+          <span>Welcome to LyZov!</span>
+          <div className="flex items-center gap-5">
+            <Link to="/track" className="inline-flex items-center gap-1 text-white/90 hover:text-white no-underline">
+              <MapPin size={12} />
+              <span>Delivery across Pan-India</span>
+            </Link>
+            <Link to="/track" className="text-white/90 hover:text-white no-underline">
+              Track Order
+            </Link>
+            <Link to="/contact" className="text-white/90 hover:text-white no-underline">
+              Customer Care
+            </Link>
           </div>
         </div>
       </div>
 
-      {/* Expandable Search Bar */}
-      {searchOpen && (
-        <div className="search-bar-enter" style={{ borderTop: "1px solid var(--border)", backgroundColor: "var(--bg-subtle)", padding: "0.75rem 1rem" }}>
-          <form onSubmit={handleSearchSubmit} className="container-page" style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-            <Search size={17} style={{ color: "var(--ink-subtle)", flexShrink: 0 }} />
-            <input
-              autoFocus
-              value={searchTerm}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search products across LyZov..."
-              style={{ flex: 1, background: "transparent", fontSize: "0.875rem", color: "var(--ink)", outline: "none", border: "none" }}
-            />
-            {searchTerm && (
-              <button type="button" onClick={clearSearch} style={{ color: "var(--ink-subtle)", background: "none", border: "none", cursor: "pointer", transition: "color 0.15s" }}
-                onMouseEnter={(e) => e.currentTarget.style.color = "var(--ink)"}
-                onMouseLeave={(e) => e.currentTarget.style.color = "var(--ink-subtle)"}
+      {/* ── DESKTOP MAIN HEADER BAR ── */}
+      <div className="hidden md:block bg-white dark:bg-[#161224] border-b border-slate-100 dark:border-purple-900/30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-6">
+          {/* Left: LyZov Brand Mark + Admin/Seller Links */}
+          <div className="flex items-center gap-5 shrink-0">
+            <LyZovBrandMark />
+
+            {isAdmin && (
+              <nav className="flex items-center gap-4 pl-4 border-l border-slate-200 dark:border-purple-900/50 text-xs font-semibold">
+                <Link to="/admin" className="flex items-center gap-1.5 text-[#5B2D90] dark:text-purple-300 no-underline">
+                  <Crown size={14} className="text-amber-500" /> Admin Console
+                </Link>
+                <Link to="/admin/customers" className="text-slate-600 dark:text-slate-300 no-underline hover:text-[#5B2D90]">
+                  Customers
+                </Link>
+              </nav>
+            )}
+
+            {isSeller && (
+              <nav className="flex items-center gap-4 pl-4 border-l border-slate-200 dark:border-purple-900/50 text-xs font-semibold">
+                <Link to="/seller/categories" className="flex items-center gap-1 text-[#5B2D90] dark:text-purple-300 no-underline">
+                  <FolderPlus size={14} /> Categories
+                </Link>
+                <Link to="/seller/products" className="flex items-center gap-1 text-slate-600 dark:text-slate-300 no-underline">
+                  <PackagePlus size={14} /> Products
+                </Link>
+                <Link to="/seller/orders" className="flex items-center gap-1 text-slate-600 dark:text-slate-300 no-underline">
+                  <ShoppingCart size={14} /> Orders
+                </Link>
+                <Link to="/seller" className="text-slate-600 dark:text-slate-300 no-underline">
+                  Dashboard
+                </Link>
+              </nav>
+            )}
+          </div>
+
+          {/* Center: Clean Search Bar with Purple Search Button */}
+          {!isAdmin && !isSeller && (
+            <form
+              onSubmit={handleSearchSubmit}
+              role="search"
+              className="flex-1 max-w-xl flex items-center rounded-lg overflow-hidden border border-slate-300 dark:border-purple-800/70 bg-white dark:bg-[#0D0B14] focus-within:border-[#5B2D90] transition-colors"
+            >
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search for products, brands, appliances and more..."
+                aria-label="Search for products, brands, appliances and more"
+                className="w-full px-3.5 py-2 text-xs sm:text-[13px] bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 outline-none border-none"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  aria-label="Clear search"
+                  className="px-1.5 text-slate-400 hover:text-slate-600 bg-transparent border-none cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+              <button
+                type="submit"
+                aria-label="Search"
+                className="px-4 py-2.5 bg-[#5B2D90] hover:bg-[#4A2376] text-white border-none cursor-pointer flex items-center justify-center transition-colors shrink-0"
               >
-                <X size={15} />
+                <Search size={15} />
+              </button>
+            </form>
+          )}
+
+          {/* Right: Sign In, Cart, SuperCoins, ThemeToggle */}
+          <div className="flex items-center gap-4 text-xs font-semibold text-slate-800 dark:text-slate-100 shrink-0">
+            <div className="relative" ref={userRef}>
+              {isAuthenticated ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setUserMenuOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 bg-transparent border-none cursor-pointer text-xs font-semibold text-slate-800 dark:text-slate-100 hover:text-[#5B2D90]"
+                  >
+                    <span className="w-6 h-6 rounded-full bg-[#5B2D90] text-white text-[10px] font-bold flex items-center justify-center">
+                      {user?.name?.[0]?.toUpperCase() || "U"}
+                    </span>
+                    <span className="max-w-[78px] truncate">{user?.name?.split(" ")[0]}</span>
+                    <ChevronDown size={12} className={`transition-transform ${userMenuOpen ? "rotate-180" : ""}`} />
+                  </button>
+
+                  {userMenuOpen && (
+                    <div className="absolute right-0 top-[calc(100%+0.6rem)] w-56 rounded-xl bg-white dark:bg-[#1B162C] border border-slate-200 dark:border-purple-900/50 p-1.5 shadow-xl z-60">
+                      <div className="px-3 py-2 border-b border-slate-100 dark:border-purple-900/40 mb-1">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{user?.name}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user?.email}</p>
+                      </div>
+                      {isAdmin && (
+                        <>
+                          <DropItem to="/admin" icon={Crown} accent>Super Admin Console</DropItem>
+                          <DropItem to="/admin/customers" icon={LayoutDashboard}>Manage Customers</DropItem>
+                        </>
+                      )}
+                      {isSeller && (
+                        <>
+                          <DropItem to="/seller/categories" icon={FolderPlus} accent>Manage Categories</DropItem>
+                          <DropItem to="/seller/products" icon={PackagePlus}>Manage Products</DropItem>
+                          <DropItem to="/seller" icon={Settings}>Seller Overview</DropItem>
+                        </>
+                      )}
+                      {!isAdmin && !isSeller && (
+                        <>
+                          <DropItem to="/dashboard" icon={LayoutDashboard}>My Dashboard</DropItem>
+                          <DropItem to="/dashboard/orders" icon={Tag}>My Orders</DropItem>
+                          <DropItem to="/dashboard/wishlist" icon={Heart}>Wishlist</DropItem>
+                          <DropItem to="/dashboard/emails" icon={Mail}>Email History</DropItem>
+                        </>
+                      )}
+                      <div className="border-t border-slate-100 dark:border-purple-900/40 pt-1 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => dispatch(logoutUser())}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 bg-transparent border-none cursor-pointer text-left"
+                        >
+                          <LogOut size={13} /> Log Out
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <Link
+                  to="/login"
+                  id="navbar-signin-btn"
+                  className="inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100 hover:text-[#5B2D90] dark:hover:text-purple-300 no-underline"
+                >
+                  <User size={15} />
+                  <span>Sign In</span>
+                </Link>
+              )}
+            </div>
+
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={handleCartClick}
+                className="inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100 hover:text-[#5B2D90] dark:hover:text-purple-300 bg-transparent border-none cursor-pointer text-xs font-semibold"
+              >
+                <ShoppingCart size={15} />
+                <span>Cart ({totalItems || 0})</span>
               </button>
             )}
-          </form>
+
+            {!isAdmin && !isSeller && (
+              <Link
+                to="/shop?maxPrice=299"
+                className="hidden xl:inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100 hover:text-[#5B2D90] dark:hover:text-purple-300 no-underline"
+              >
+                <span className="w-5 h-5 rounded-full bg-[#FACC15] text-[#5B2D90] flex items-center justify-center">
+                  <Coins size={11} strokeWidth={2.5} />
+                </span>
+                <span>SuperDeals</span>
+              </Link>
+            )}
+
+            <ThemeToggle size={15} />
+          </div>
+        </div>
+      </div>
+
+      {/* ── DESKTOP CATEGORY STRIP ROW ── */}
+      {!isAdmin && !isSeller && (
+        <div className="hidden md:block bg-white dark:bg-[#161224]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-center gap-6 lg:gap-8 overflow-x-auto no-scrollbar">
+            {navCategories.map((cat) => {
+              const Icon = getCategoryIcon(`${cat.id} ${cat.name}`);
+              const active = String(activeCategorySlug).toLowerCase() === String(cat.id).toLowerCase();
+              return (
+                <Link
+                  key={cat.id}
+                  to={`/category/${encodeURIComponent(cat.id)}`}
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap no-underline py-0.5 transition-colors ${
+                    active
+                      ? "text-[#5B2D90] dark:text-purple-300 font-bold"
+                      : "text-slate-700 dark:text-slate-300 hover:text-[#5B2D90] dark:hover:text-purple-300"
+                  }`}
+                >
+                  <Icon size={14} className={active ? "text-[#5B2D90] dark:text-purple-300" : "text-slate-500 dark:text-slate-400"} />
+                  <span>{cat.name}</span>
+                </Link>
+              );
+            })}
+
+            <Link
+              to="/shop?sort=popular"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap no-underline py-0.5 text-[#5B2D90] dark:text-purple-300 hover:opacity-80"
+            >
+              <Percent size={14} />
+              <span>Deals of the Day</span>
+            </Link>
+          </div>
         </div>
       )}
 
-      {/* Mobile Drawer */}
-      {isMobileMenuOpen && (
-        <div className="search-bar-enter lg:hidden" style={{ borderTop: "1px solid var(--border)", backgroundColor: "var(--bg)", padding: "1rem 1.25rem 1.5rem", maxHeight: "calc(100vh - 4.75rem)", overflowY: "auto" }}>
-          <form onSubmit={handleSearchSubmit} style={{ display: "flex", alignItems: "center", borderRadius: "0.875rem", border: "1px solid var(--border)", backgroundColor: "var(--bg-subtle)", padding: "0.625rem 0.875rem", marginBottom: "1rem", gap: "0.5rem" }}>
-            <Search size={15} style={{ color: "var(--ink-subtle)", flexShrink: 0 }} />
-            <input value={searchTerm} onChange={(e) => handleSearchChange(e.target.value)} placeholder="Search products..." style={{ flex: 1, background: "transparent", fontSize: "0.8125rem", color: "var(--ink)", outline: "none", border: "none" }} />
-          </form>
+      {/* ── MOBILE HEADER (Matches Mobile View Screenshot) ── */}
+      <div className="md:hidden bg-white dark:bg-[#161224] px-3 pt-2.5 pb-2 space-y-2.5">
+        {/* Mobile Row 1: Menu + Logo + Deliver To + Bell/Wishlist + Cart */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => dispatch(toggleMobileMenu())}
+              aria-label="Open menu"
+              className="p-1 text-slate-800 dark:text-slate-100 bg-transparent border-none cursor-pointer"
+            >
+              {isMobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+            <LyZovBrandMark compact />
+          </div>
 
-          <nav style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-            {!isAuthenticated && (
-              <div
-                style={{
-                  marginBottom: "0.75rem",
-                  padding: "0.75rem 1rem",
-                  backgroundColor: "var(--bg-subtle)",
-                  borderRadius: "0.875rem",
-                  border: "1px solid var(--border)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "0.75rem",
-                }}
+          {!isAdmin && !isSeller && (
+            <Link
+              to="/track"
+              className="flex items-center gap-1 text-[10px] leading-tight text-slate-600 dark:text-slate-300 no-underline"
+            >
+              <MapPin size={13} className="text-slate-500 shrink-0" />
+              <span>
+                <span className="block text-[9px] text-slate-400">Deliver to</span>
+                <strong className="font-bold text-slate-800 dark:text-slate-100">Pan-India</strong>
+              </span>
+            </Link>
+          )}
+
+          <div className="flex items-center gap-2">
+            <ThemeToggle size={15} />
+            {!isAdmin && (
+              <>
+                <Link
+                  to={isAuthenticated ? "/dashboard/wishlist" : "/login"}
+                  aria-label="Wishlist"
+                  className="p-1 text-slate-700 dark:text-slate-200"
+                >
+                  <Bell size={18} />
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleCartClick}
+                  aria-label="Cart"
+                  className="relative p-1 text-slate-700 dark:text-slate-200 bg-transparent border-none cursor-pointer"
+                >
+                  <ShoppingCart size={18} />
+                  {totalItems > 0 && (
+                    <span className="absolute -top-0.5 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#5B2D90] text-white text-[9px] font-bold flex items-center justify-center">
+                      {totalItems > 9 ? "9+" : totalItems}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile Row 2: Soft Rounded Search Bar */}
+        {!isAdmin && !isSeller && (
+          <form
+            onSubmit={handleSearchSubmit}
+            role="search"
+            className="flex items-center rounded-xl bg-slate-100 dark:bg-[#0D0B14] border border-slate-200/80 dark:border-purple-900/40 px-3 py-2"
+          >
+            <Search size={14} className="text-slate-400 mr-2 shrink-0" />
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search products, appliances..."
+              aria-label="Search products"
+              className="w-full text-xs bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 outline-none border-none"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                className="text-slate-400 bg-transparent border-none cursor-pointer"
               >
+                <X size={13} />
+              </button>
+            )}
+          </form>
+        )}
+
+        {/* Mobile Row 3: Pastel Circular Category Bubbles (Shown on Home) */}
+        {!isAdmin && !isSeller && location.pathname === "/" && (
+          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pt-0.5 pb-1">
+            {navCategories.slice(0, 5).map((cat, idx) => {
+              const Icon = getCategoryIcon(`${cat.id} ${cat.name}`);
+              const styleClass = MOBILE_BUBBLE_STYLES[idx % MOBILE_BUBBLE_STYLES.length];
+              return (
+                <Link
+                  key={cat.id}
+                  to={`/category/${encodeURIComponent(cat.id)}`}
+                  className="flex flex-col items-center gap-1 shrink-0 w-14 no-underline"
+                >
+                  <span className={`w-11 h-11 rounded-full flex items-center justify-center ${styleClass}`}>
+                    <Icon size={18} strokeWidth={1.8} />
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 text-center truncate w-full">
+                    {cat.name.split(" ")[0]}
+                  </span>
+                </Link>
+              );
+            })}
+            <Link
+              to="/shop?maxPrice=299"
+              className="flex flex-col items-center gap-1 shrink-0 w-14 no-underline"
+            >
+              <span className={`w-11 h-11 rounded-full flex items-center justify-center ${MOBILE_BUBBLE_STYLES[5]}`}>
+                <Percent size={18} strokeWidth={1.8} />
+              </span>
+              <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 text-center truncate w-full">
+                Offers
+              </span>
+            </Link>
+          </div>
+        )}
+      </div>
+
+      {/* ── Mobile Slide-Down Drawer ── */}
+      {isMobileMenuOpen && (
+        <div className="md:hidden border-t border-slate-200 dark:border-purple-900/40 bg-white dark:bg-[#161224] px-4 py-4 max-h-[75vh] overflow-y-auto">
+          <nav className="flex flex-col gap-1">
+            {!isAuthenticated && (
+              <div className="mb-3 p-3 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/70 dark:border-purple-800/40 flex items-center justify-between gap-3">
                 <div>
-                  <p style={{ margin: 0, fontSize: "0.8125rem", fontWeight: 700, color: "var(--ink)" }}>
-                    Account Login
-                  </p>
-                  <p style={{ margin: "0.15rem 0 0", fontSize: "0.6875rem", color: "var(--ink-muted)" }}>
-                    Sign in to customer, seller or admin portal
-                  </p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white m-0">Welcome to LyZov</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 m-0">Sign in for orders & wishlist</p>
                 </div>
                 <Link
                   to="/login"
                   id="mobile-drawer-top-signin-btn"
                   onClick={() => dispatch(closeMobileMenu())}
-                  className="btn-accent"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.35rem",
-                    padding: "0.45rem 0.875rem",
-                    borderRadius: "9999px",
-                    fontSize: "0.75rem",
-                    fontWeight: 700,
-                    textDecoration: "none",
-                    whiteSpace: "nowrap",
-                    flexShrink: 0,
-                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#5B2D90] text-white text-xs font-bold no-underline shrink-0"
                 >
-                  <User size={13} />
-                  <span>Sign In</span>
+                  Sign In
                 </Link>
               </div>
             )}
+
             {isAdmin ? (
               <>
-                <MobileNavLink to="/admin" accent>Admin Console</MobileNavLink>
-                {/* [SINGLE-SELLER MODE] <MobileNavLink to="/admin/sellers">Manage Sellers</MobileNavLink> */}
-                <MobileNavLink to="/admin/customers">Manage Customers</MobileNavLink>
+                <MobileNavLink to="/admin" accent onClick={() => dispatch(closeMobileMenu())}>Admin Console</MobileNavLink>
+                <MobileNavLink to="/admin/customers" onClick={() => dispatch(closeMobileMenu())}>Manage Customers</MobileNavLink>
               </>
             ) : isSeller ? (
               <>
-                <MobileNavLink to="/seller/categories" accent>Manage Categories</MobileNavLink>
-                <MobileNavLink to="/seller/products">Manage Products</MobileNavLink>
-                <MobileNavLink to="/seller/orders">Manage Orders</MobileNavLink>
-                <MobileNavLink to="/seller">Seller Dashboard</MobileNavLink>
+                <MobileNavLink to="/seller/categories" accent onClick={() => dispatch(closeMobileMenu())}>Manage Categories</MobileNavLink>
+                <MobileNavLink to="/seller/products" onClick={() => dispatch(closeMobileMenu())}>Manage Products</MobileNavLink>
+                <MobileNavLink to="/seller/orders" onClick={() => dispatch(closeMobileMenu())}>Manage Orders</MobileNavLink>
+                <MobileNavLink to="/seller" onClick={() => dispatch(closeMobileMenu())}>Seller Dashboard</MobileNavLink>
               </>
             ) : (
               <>
-                <MobileNavLink to="/">Home</MobileNavLink>
-                <MobileNavLink to="/shop?sort=popular">Featured Picks</MobileNavLink>
-                <MobileNavLink to="/shop" accent>All Products Catalog</MobileNavLink>
+                <MobileNavLink to="/" onClick={() => dispatch(closeMobileMenu())}>Home</MobileNavLink>
+                <MobileNavLink to="/shop" accent onClick={() => dispatch(closeMobileMenu())}>All Products Catalog</MobileNavLink>
+                <MobileNavLink to="/shop?maxPrice=199" onClick={() => dispatch(closeMobileMenu())}>Under ₹199 Deals</MobileNavLink>
+                <MobileNavLink to="/shop?maxPrice=299" onClick={() => dispatch(closeMobileMenu())}>Under ₹299 Deals</MobileNavLink>
 
-                {/* Mobile Categories Accordion/Links */}
                 {categoryTree.length > 0 && (
-                  <div style={{ margin: "0.5rem 0", padding: "0.75rem", backgroundColor: "var(--bg-subtle)", borderRadius: "0.875rem", border: "1px solid var(--border)" }}>
-                    <p style={{ fontSize: "10px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--ink-subtle)", marginBottom: "0.5rem" }}>
-                      Departments & Categories
-                    </p>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                  <div className="my-2 p-3 rounded-xl bg-slate-50 dark:bg-[#0D0B14] border border-slate-200/70 dark:border-purple-900/40">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Categories</p>
+                    <div className="flex flex-col gap-1.5">
                       {categoryTree.map((root) => (
-                        <div key={root._id} style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+                        <div key={root._id} className="flex flex-col gap-1">
                           <Link
                             to={`/category/${encodeURIComponent(root.slug || root._id)}`}
                             onClick={() => dispatch(closeMobileMenu())}
-                            style={{
-                              fontSize: "0.8125rem",
-                              fontWeight: 700,
-                              color: "var(--ink)",
-                              padding: "0.2rem 0",
-                              textDecoration: "none",
-                            }}
+                            className="text-xs font-bold text-slate-900 dark:text-white no-underline"
                           >
-                            📁 {root.name}
+                            {root.name}
                           </Link>
-
-                          {root.children && root.children.length > 0 && (
-                            <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem", paddingLeft: "0.75rem", borderLeft: "1.5px solid var(--border)", marginLeft: "0.25rem" }}>
-                              {root.children.map((sub) => (
-                                <div key={sub._id} style={{ display: "flex", flexDirection: "column", gap: "0.1rem" }}>
-                                  <Link
-                                    to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
-                                    onClick={() => dispatch(closeMobileMenu())}
-                                    style={{
-                                      fontSize: "0.75rem",
-                                      fontWeight: 600,
-                                      color: "var(--ink-muted)",
-                                      textDecoration: "none",
-                                      padding: "0.15rem 0",
-                                    }}
-                                  >
-                                    ↳ {sub.name}
-                                  </Link>
-
-                                  {sub.children && sub.children.length > 0 && (
-                                    <div style={{ display: "flex", flexDirection: "column", gap: "0.1rem", paddingLeft: "0.5rem" }}>
-                                      {sub.children.map((item) => (
-                                        <Link
-                                          key={item._id}
-                                          to={`/category/${encodeURIComponent(item.slug || item._id)}`}
-                                          onClick={() => dispatch(closeMobileMenu())}
-                                          style={{
-                                            fontSize: "0.6875rem",
-                                            color: "var(--ink-subtle)",
-                                            textDecoration: "none",
-                                            padding: "0.1rem 0",
-                                          }}
-                                        >
-                                          • {item.name}
-                                        </Link>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          {root.children?.map((sub) => (
+                            <Link
+                              key={sub._id}
+                              to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
+                              onClick={() => dispatch(closeMobileMenu())}
+                              className="text-xs text-slate-500 dark:text-slate-400 pl-3 no-underline"
+                            >
+                              ↳ {sub.name}
+                            </Link>
+                          ))}
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div style={{ borderTop: "1px solid var(--border)", margin: "0.5rem 0" }} />
-                {!isAuthenticated && (
-                  <MobileNavLink to="/login" accent>
-                    Sign In / SuperAdmin Portal
+                <MobileNavLink to={isAuthenticated ? "/dashboard/wishlist" : "/login"} onClick={() => dispatch(closeMobileMenu())}>
+                  Saved Wishlist
+                </MobileNavLink>
+                {isAuthenticated && (
+                  <MobileNavLink to="/dashboard/orders" onClick={() => dispatch(closeMobileMenu())}>
+                    My Orders
                   </MobileNavLink>
                 )}
-                <MobileNavLink to={isAuthenticated ? "/dashboard/wishlist" : "/login"}>Saved Wishlist</MobileNavLink>
-                {isAuthenticated && <MobileNavLink to="/dashboard/orders">My Orders</MobileNavLink>}
-                <MobileNavLink to="/track">Track Order</MobileNavLink>
-                <MobileNavLink to="/contact">Contact Support</MobileNavLink>
+                <MobileNavLink to="/track" onClick={() => dispatch(closeMobileMenu())}>Track Order</MobileNavLink>
+                <MobileNavLink to="/contact" onClick={() => dispatch(closeMobileMenu())}>Customer Care</MobileNavLink>
               </>
             )}
           </nav>

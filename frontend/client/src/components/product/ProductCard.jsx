@@ -1,69 +1,46 @@
-import { useState, useEffect, useRef } from "react";
+import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Heart, Star, ShoppingBag, Pause } from "lucide-react";
+import { Heart, ShoppingBag, Pause } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { toggleWishlistItem } from "../../features/wishlist/wishlistSlice";
 import { addToCart } from "../../features/cart/cartSlice";
 import { formatCurrency } from "../../utils/formatters";
 import { toast } from "react-toastify";
 import LazyImage from "../common/LazyImage";
+import { useHoverImageCycle } from "../../hooks/useHoverImageCycle";
 
 const ProductCard = ({ product }) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const [imageError, setImageError] = useState(false);
-  const [currentImageIndex, setCurrentImageIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  const slideshowIntervalRef = useRef(null);
   const wishlistProducts = useSelector((state) => state.wishlist.products);
   const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
 
   const isWished = Boolean(wishlistProducts?.some?.((p) => (p?._id || p) === product._id));
-  const productImages = product.images?.map(img => img.url) || [];
-  const currentImage = productImages[currentImageIndex] || "";
+  const productImages = useMemo(
+    () => (product.images || []).map((img) => img?.url).filter(Boolean),
+    [product.images]
+  );
+
+  const {
+    currentIndex,
+    currentImage,
+    isHovered,
+    isPaused,
+    hasMultiple,
+    onMouseEnter,
+    onMouseLeave,
+    selectIndex,
+    togglePause,
+  } = useHoverImageCycle(productImages, 2000);
+
   const finalPrice = product.discountPrice > 0 ? product.discountPrice : product.price;
-  const discountPercent = product.discountPrice > 0 ? Math.round(((product.price - product.discountPrice) / product.price) * 100) : 0;
-  const rating = product.rating || 4.5;
-  const reviewCount = product.reviewCount || 0;
+  const discountPercent =
+    product.discountPrice > 0
+      ? Math.round(((product.price - product.discountPrice) / product.price) * 100)
+      : 0;
+  const rating = product.ratingsAverage || product.rating || 4.5;
+  const reviewCount = product.ratingsQuantity || product.reviewCount || 0;
   const isOutOfStock = product.stock === 0;
-
-  // Auto-rotate images every second when a product has multiple images.
-  useEffect(() => {
-    if (productImages.length > 1 && !isPaused) {
-      slideshowIntervalRef.current = setInterval(() => {
-        setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
-      }, 1000);
-    } else {
-      if (slideshowIntervalRef.current) {
-        clearInterval(slideshowIntervalRef.current);
-      }
-    }
-
-    return () => {
-      if (slideshowIntervalRef.current) {
-        clearInterval(slideshowIntervalRef.current);
-      }
-    };
-  }, [productImages.length, isPaused, isHovered]);
-
-  const handleMouseEnter = () => {
-    setIsHovered(true);
-    if (productImages.length > 1) {
-      setIsPaused(false);
-    }
-  };
-
-  const handleMouseLeave = () => {
-    setIsHovered(false);
-    setCurrentImageIndex(0);
-    setIsPaused(false);
-  };
-
-  const handleImageDotClick = (index) => {
-    setCurrentImageIndex(index);
-    setIsPaused(true);
-  };
 
   const handleWishlistClick = (e) => {
     e.preventDefault();
@@ -91,197 +68,120 @@ const ProductCard = ({ product }) => {
   return (
     <Link
       to={`/product/${product.slug || product._id}`}
-      className="card-product group hover-lift w-full flex flex-col justify-between"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      className="group w-full rounded-xl border border-slate-200/90 bg-white dark:border-purple-900/40 dark:bg-[#161224] p-2.5 sm:p-3 flex flex-col justify-between no-underline hover:border-[#5B2D90]/50 hover:shadow-md transition-all"
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
     >
+      <div>
+        <div className="relative aspect-square w-full overflow-hidden rounded-lg mb-2.5 bg-slate-50 dark:bg-[#0D0B14]">
+          <LazyImage
+            src={currentImage}
+            alt={product.images?.[currentIndex]?.altText || product.title || product.name}
+            aspectRatio="1/1"
+            objectFit="cover"
+            fallbackComponent={
+              <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+                <ShoppingBag size={28} className="text-[#5B2D90] opacity-55" />
+                <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  {product.brand?.name || "LyZov"}
+                </span>
+              </div>
+            }
+          />
 
-      {/* Image Container (1:1 Aspect Ratio) */}
-      <div style={{ position: "relative", aspectRatio: "1/1", width: "100%", overflow: "hidden", backgroundColor: "var(--img-tile)" }}>
-        <LazyImage
-          src={currentImage}
-          alt={product.images?.[currentImageIndex]?.altText || product.title || product.name}
-          aspectRatio="1/1"
-          objectFit="cover"
-          fallbackComponent={
-            <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
-              <ShoppingBag size={32} color="var(--accent)" opacity={0.6} />
-              <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--ink-muted)", letterSpacing: "0.04em", textTransform: "uppercase" }}>
-                {product.brand?.name || "LyZov Exclusive"}
-              </span>
-            </div>
-          }
-        />
-
-        {/* Image Dots Indicator */}
-        {productImages.length > 1 && isHovered && (
-          <div
-            style={{
-              position: "absolute",
-              bottom: "0.75rem",
-              left: "50%",
-              transform: "translateX(-50%)",
-              display: "flex",
-              gap: "0.375rem",
-              zIndex: 5,
-            }}
-          >
-            {productImages.map((_, index) => (
-              <button
-                key={index}
-                onClick={(e) => {
-                  e.preventDefault();
-                  handleImageDotClick(index);
-                }}
-                style={{
-                  width: "0.5rem",
-                  height: "0.5rem",
-                  borderRadius: "50%",
-                  backgroundColor: index === currentImageIndex ? "var(--accent)" : "rgba(255, 255, 255, 0.5)",
-                  border: "none",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
-                }}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Play/Pause Control */}
-        {productImages.length > 1 && isHovered && (
-          <button
-            onClick={(e) => {
-              e.preventDefault();
-              setIsPaused(!isPaused);
-            }}
-            style={{
-              position: "absolute",
-              top: "0.75rem",
-              left: "0.75rem",
-              width: "2rem",
-              height: "2rem",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "9999px",
-              backgroundColor: "rgba(0, 0, 0, 0.6)",
-              backdropFilter: "blur(8px)",
-              color: "white",
-              border: "1px solid rgba(255, 255, 255, 0.2)",
-              cursor: "pointer",
-              zIndex: 10,
-              transition: "all 0.2s",
-            }}
-          >
-            {isPaused ? <span style={{ fontSize: "10px", fontWeight: "bold" }}>▶</span> : <Pause size={12} />}
-          </button>
-        )}
-
-        {/* Badges Top-Left */}
-        <div style={{ position: "absolute", left: "0.75rem", top: "0.75rem", display: "flex", flexDirection: "column", gap: "0.35rem", zIndex: 10 }}>
-          {isOutOfStock ? (
-            <span className="badge badge-error">Out of Stock</span>
-          ) : (
-            discountPercent > 0 && <span className="badge badge-dark">-{discountPercent}%</span>
-          )}
-          {product.isFeatured && <span className="badge badge-accent">Featured</span>}
-        </div>
-
-        {/* Wishlist Button Top-Right — 40px touch friendly */}
-        <button
-          type="button"
-          onClick={handleWishlistClick}
-          className={`wishlist-btn-hover${isWished ? " wished" : ""}`}
-          style={{
-            position: "absolute",
-            right: "0.75rem",
-            top: "0.75rem",
-            zIndex: 10,
-            width: "2.375rem",
-            height: "2.375rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: "9999px",
-            backgroundColor: "var(--glass-bg)",
-            backdropFilter: "blur(8px)",
-            color: isWished ? "var(--red)" : "var(--ink-muted)",
-            border: "1px solid var(--border)",
-            boxShadow: "var(--shadow-sm)",
-            cursor: "pointer",
-            transition: "transform 0.2s cubic-bezier(0.22,1,0.36,1), background-color 0.2s",
-          }}
-          aria-label={isWished ? "Remove from wishlist" : "Add to wishlist"}
-        >
-          <Heart size={15} fill={isWished ? "var(--red)" : "none"} strokeWidth={2.2} />
-        </button>
-
-        {/* Quick-Add CTA — slides up on hover */}
-        {!isOutOfStock && (
-          <button type="button" onClick={handleQuickAdd} className="quick-add-btn">
-            <ShoppingBag size={13} style={{ display: "inline", marginRight: "0.35rem", verticalAlign: "middle" }} />
-            Add to Cart
-          </button>
-        )}
-      </div>
-
-      {/* Product Info */}
-      <div className="p-2.5 sm:p-4 flex flex-col gap-1 sm:gap-1.5 flex-1 justify-between">
-        <div className="flex flex-col gap-1">
-          {/* Brand */}
-          <p style={{ fontSize: "9px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--accent)" }} className="sm:text-[10px]">
-            {product.brand?.name || "LyZov"}
-          </p>
-
-          {/* Title */}
-          <h3
-            style={{
-              fontWeight: 600,
-              color: "var(--ink)",
-              transition: "color 0.15s",
-              lineHeight: 1.35,
-            }}
-            className="text-xs sm:text-sm line-clamp-2 min-h-[2.7em] group-hover:text-[var(--accent)]"
-            title={product.title || product.name}
-          >
-            {product.title || product.name}
-          </h3>
-
-          {/* Star rating */}
-          <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
-            <div style={{ display: "flex", gap: "1.5px" }}>
-              {[1, 2, 3, 4, 5].map((i) => (
-                <Star
-                  key={i}
-                  size={10}
-                  className="sm:w-[11px] sm:h-[11px]"
-                  fill={i <= Math.round(rating) ? "var(--yellow)" : "none"}
-                  color={i <= Math.round(rating) ? "var(--yellow)" : "var(--border-dark)"}
+          {hasMultiple && isHovered && (
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
+              {productImages.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectIndex(index);
+                  }}
+                  aria-label={`View image ${index + 1}`}
+                  className={`w-1.5 h-1.5 rounded-full border-none cursor-pointer ${
+                    index === currentIndex ? "bg-[#5B2D90]" : "bg-white/70"
+                  }`}
                 />
               ))}
             </div>
-            <span style={{ fontSize: "10px", color: "var(--ink-subtle)", fontWeight: 500 }} className="sm:text-[11px]">
-              {rating.toFixed(1)}{reviewCount > 0 ? ` (${reviewCount})` : ""}
+          )}
+
+          {hasMultiple && isHovered && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                togglePause();
+              }}
+              aria-label={isPaused ? "Play slideshow" : "Pause slideshow"}
+              className="absolute bottom-2 left-2 z-10 w-6 h-6 rounded-full bg-slate-900/65 text-white flex items-center justify-center text-[9px] border-none cursor-pointer"
+            >
+              {isPaused ? "▶" : <Pause size={10} />}
+            </button>
+          )}
+
+          {isOutOfStock && (
+            <span className="absolute left-2 top-2 z-10 rounded-md bg-rose-500/90 text-white px-2 py-0.5 text-[10px] font-bold">
+              Sold Out
             </span>
-          </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleWishlistClick}
+            className={`wishlist-btn-hover${isWished ? " wished" : ""} absolute right-2 top-2 z-10 w-8 h-8 rounded-full bg-white/90 dark:bg-black/75 border border-slate-200 dark:border-purple-900/50 flex items-center justify-center cursor-pointer shadow-xs`}
+            style={{ color: isWished ? "#EF4444" : "#64748B" }}
+            aria-label={isWished ? "Remove from wishlist" : "Add to wishlist"}
+          >
+            <Heart size={13} fill={isWished ? "#EF4444" : "none"} strokeWidth={2.2} />
+          </button>
         </div>
 
-        {/* Price row */}
-        <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", marginTop: "0.25rem", flexWrap: "wrap" }}>
-          <span style={{ fontWeight: 800, color: "var(--ink)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }} className="text-xs sm:text-sm md:text-base">
+        <h3
+          className="text-xs sm:text-[13px] font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 min-h-[2.6em] leading-snug group-hover:text-[#5B2D90] dark:group-hover:text-purple-300 transition-colors"
+          title={product.title || product.name}
+        >
+          {product.title || product.name}
+        </h3>
+
+        <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="text-amber-500">★</span>
+          <span className="font-semibold text-slate-700 dark:text-slate-300">
+            {Number(rating).toFixed(1)}
+          </span>
+          {reviewCount > 0 && <span>({reviewCount})</span>}
+        </div>
+      </div>
+
+      <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-purple-900/40 flex items-center justify-between gap-2">
+        <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
+          <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
             {formatCurrency(finalPrice)}
           </span>
-          {product.discountPrice > 0 && (
-            <span style={{ color: "var(--ink-subtle)", textDecoration: "line-through", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }} className="text-[10px] sm:text-xs">
-              {formatCurrency(product.price)}
-            </span>
-          )}
           {discountPercent > 0 && (
-            <span style={{ marginLeft: "auto", fontWeight: 700, color: "var(--green)", whiteSpace: "nowrap" }} className="text-[10px] sm:text-xs">
-              {discountPercent}% off
+            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+              {discountPercent}% OFF
             </span>
           )}
         </div>
+
+        {isOutOfStock ? (
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-purple-950/50 text-slate-500 text-[11px] font-semibold shrink-0">
+            Out
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={handleQuickAdd}
+            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#5B2D90] hover:bg-[#4A2376] text-white text-[11px] sm:text-xs font-semibold shrink-0 border-none cursor-pointer transition-colors"
+          >
+            + Add
+          </button>
+        )}
       </div>
     </Link>
   );

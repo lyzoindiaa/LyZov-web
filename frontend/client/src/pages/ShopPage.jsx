@@ -20,6 +20,9 @@ const formatSlugLabel = (raw) =>
     .replace(/[-_]+/g, " ")
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 
+const getEffectivePrice = (p) =>
+  Number(p?.discountPrice) > 0 ? Number(p.discountPrice) : Number(p?.price) || 0;
+
 const ShopPage = () => {
   const { slug: routeCategorySlug } = useParams();
   const navigate = useNavigate();
@@ -49,6 +52,13 @@ const ShopPage = () => {
     [activeCategorySlug, searchParams.toString()]
   );
 
+  const hasClientPriceRule = Boolean(
+    filters.minPrice ||
+      filters.maxPrice ||
+      filters.sort === "price-asc" ||
+      filters.sort === "price-desc"
+  );
+
   useEffect(() => {
     categoryService
       .getCategories()
@@ -74,17 +84,56 @@ const ShopPage = () => {
     });
   }, [categories, activeCategory]);
 
+  const applyEffectivePriceFilterAndSort = useCallback(
+    (rawList) => {
+      let list = [...(rawList || [])];
+      const hasMin = filters.minPrice !== undefined && filters.minPrice !== "";
+      const hasMax = filters.maxPrice !== undefined && filters.maxPrice !== "";
+      const minVal = hasMin ? Number(filters.minPrice) : null;
+      const maxVal = hasMax ? Number(filters.maxPrice) : null;
+
+      if (minVal !== null && !Number.isNaN(minVal)) {
+        list = list.filter((p) => getEffectivePrice(p) >= minVal);
+      }
+      if (maxVal !== null && !Number.isNaN(maxVal)) {
+        list = list.filter((p) => getEffectivePrice(p) <= maxVal);
+      }
+
+      if (filters.sort === "price-asc") {
+        list.sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
+      } else if (filters.sort === "price-desc") {
+        list.sort((a, b) => getEffectivePrice(b) - getEffectivePrice(a));
+      }
+
+      return list;
+    },
+    [filters.minPrice, filters.maxPrice, filters.sort]
+  );
+
   const fetchProducts = useCallback(async () => {
     setIsLoading(true);
     loadingMoreRef.current = false;
     try {
       const queryFilters = { ...filters };
       delete queryFilters.page;
-      const res = await productService.getProducts({ ...queryFilters, page: 1, limit: 12 });
-      setProducts(res.data || []);
-      setMeta(res.meta || { page: 1, totalPages: 1, total: res.data?.length || 0 });
+
+      // Omit minPrice/maxPrice from server query when client selling-price filter is active
+      // so discounted products (where discountPrice <= maxPrice < MRP) are never dropped
+      if (hasClientPriceRule) {
+        delete queryFilters.minPrice;
+        delete queryFilters.maxPrice;
+        const res = await productService.getProducts({ ...queryFilters, page: 1, limit: 200 });
+        const filtered = applyEffectivePriceFilterAndSort(res.data || []);
+        setProducts(filtered);
+        setMeta({ page: 1, totalPages: 1, total: filtered.length });
+      } else {
+        const res = await productService.getProducts({ ...queryFilters, page: 1, limit: 12 });
+        setProducts(res.data || []);
+        setMeta(res.meta || { page: 1, totalPages: 1, total: res.data?.length || 0 });
+      }
     } catch {
       setProducts([]);
+      setMeta({ page: 1, totalPages: 1, total: 0 });
     } finally {
       setIsLoading(false);
     }
@@ -93,16 +142,11 @@ const ShopPage = () => {
 
   useEffect(() => {
     fetchProducts();
-    const scrollTarget = activeCategorySlug ? document.getElementById("shop-products-grid") : null;
-    if (scrollTarget) {
-      window.setTimeout(() => scrollTarget.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
-    } else {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }, [fetchProducts, activeCategorySlug]);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [fetchProducts]);
 
   const loadMoreProducts = useCallback(async () => {
-    if (loadingMoreRef.current || meta.page >= meta.totalPages) return;
+    if (hasClientPriceRule || loadingMoreRef.current || meta.page >= meta.totalPages) return;
 
     loadingMoreRef.current = true;
     setIsLoadingMore(true);
@@ -121,11 +165,11 @@ const ShopPage = () => {
       setIsLoadingMore(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filtersKey, meta]);
+  }, [filtersKey, meta, hasClientPriceRule]);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
-    if (!sentinel || isLoading || meta.page >= meta.totalPages) return undefined;
+    if (!sentinel || isLoading || hasClientPriceRule || meta.page >= meta.totalPages) return undefined;
 
     const observer = new IntersectionObserver(
       ([entry]) => {
@@ -136,7 +180,7 @@ const ShopPage = () => {
     observer.observe(sentinel);
 
     return () => observer.disconnect();
-  }, [isLoading, loadMoreProducts, meta.page, meta.totalPages]);
+  }, [isLoading, loadMoreProducts, meta.page, meta.totalPages, hasClientPriceRule]);
 
   const updateFilters = (updates) => {
     const next = { ...searchFilters, ...updates };
@@ -173,21 +217,36 @@ const ShopPage = () => {
 
   const brandParam = searchParams.get("brand");
   const searchParam = searchParams.get("search");
-  const categoryName = activeCategory?.name || (activeCategorySlug ? formatSlugLabel(activeCategorySlug) : "");
+  const minPriceParam = searchParams.get("minPrice");
+  const maxPriceParam = searchParams.get("maxPrice");
+  const minRatingParam = searchParams.get("minRating");
+
+  const priceChipLabel = useMemo(() => {
+    if (minPriceParam && maxPriceParam) return `₹${minPriceParam} – ₹${maxPriceParam}`;
+    if (maxPriceParam) return `Under ₹${maxPriceParam}`;
+    if (minPriceParam) return `₹${minPriceParam}+`;
+    return "";
+  }, [minPriceParam, maxPriceParam]);
+
+  const categoryName =
+    activeCategory?.name || (activeCategorySlug ? formatSlugLabel(activeCategorySlug) : "");
   const canonicalCategorySlug = activeCategory?.slug || activeCategorySlug;
 
   let pageTitle = "Shop All Products — Quality-Checked Goods | LyZov";
   let headingTitle = "All Products";
   if (categoryName) {
-    pageTitle = `${categoryName} — Buy Online in India | LyZov`;
-    headingTitle = categoryName;
+    headingTitle = priceChipLabel ? `${categoryName} (${priceChipLabel})` : categoryName;
+    pageTitle = `${headingTitle} — Buy Online in India | LyZov`;
   } else if (brandParam) {
     const brandName = formatSlugLabel(brandParam);
-    pageTitle = `${brandName} Collection — Shop | LyZov`;
     headingTitle = `${brandName} Collection`;
+    pageTitle = `${brandName} Collection — Shop | LyZov`;
   } else if (searchParam) {
-    pageTitle = `Results for "${searchParam}" — Shop | LyZov`;
     headingTitle = `Results for "${searchParam}"`;
+    pageTitle = `Results for "${searchParam}" — Shop | LyZov`;
+  } else if (priceChipLabel) {
+    headingTitle = `Products ${priceChipLabel}`;
+    pageTitle = `Products ${priceChipLabel} — Shop | LyZov`;
   }
 
   const pageDescription = activeCategory?.description
@@ -200,6 +259,15 @@ const ShopPage = () => {
   const canonicalUrl = canonicalCategorySlug
     ? `${origin}/category/${encodeURIComponent(canonicalCategorySlug)}`
     : `${origin}/shop`;
+
+  const hasAnyActiveFilter = Boolean(
+    activeCategorySlug ||
+      filters.search ||
+      filters.minPrice ||
+      filters.maxPrice ||
+      filters.minRating ||
+      filters.brand
+  );
 
   const hasNonCanonicalParams = Boolean(
     filters.search || filters.minPrice || filters.maxPrice || filters.minRating || filters.sort || filters.brand
@@ -242,7 +310,7 @@ const ShopPage = () => {
   );
 
   return (
-    <div className="container-page py-8 lg:py-12">
+    <div className="min-h-screen bg-[#F4F4F6] dark:bg-[#0D0E11] text-slate-900 dark:text-slate-100 py-5 sm:py-7">
       <SEO
         title={pageTitle}
         description={pageDescription}
@@ -251,212 +319,239 @@ const ShopPage = () => {
         schema={collectionSchema}
       />
 
-      {/* Breadcrumbs */}
-      <nav
-        aria-label="Breadcrumb"
-        className="mb-4 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]"
-      >
-        <Link to="/" className="hover:text-[var(--ink)] transition-colors" style={{ textDecoration: "none", color: "inherit" }}>
-          Home
-        </Link>
-        <ChevronRight size={12} />
-        {categoryName ? (
-          <>
-            <Link to="/shop" className="hover:text-[var(--ink)] transition-colors" style={{ textDecoration: "none", color: "inherit" }}>
-              Shop
-            </Link>
-            {Array.isArray(activeCategory?.ancestors) &&
-              activeCategory.ancestors.map((anc) => (
-                <span key={anc._id} className="inline-flex items-center gap-1.5">
-                  <ChevronRight size={12} />
-                  <Link
-                    to={`/category/${encodeURIComponent(anc.slug)}`}
-                    className="hover:text-[var(--ink)] transition-colors"
-                    style={{ textDecoration: "none", color: "inherit" }}
-                  >
-                    {anc.name}
-                  </Link>
-                </span>
-              ))}
-            <ChevronRight size={12} />
-            <span className="font-semibold text-[var(--ink)]">{categoryName}</span>
-          </>
-        ) : (
-          <span className="font-semibold text-[var(--ink)]">Shop</span>
-        )}
-      </nav>
-
-      {/* Header */}
-      <div className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div id="shop-products-grid">
-          <span className="eyebrow">{categoryName ? "Curated Category" : "Curated Collection"}</span>
-          <h1 style={{ fontSize: "clamp(1.5rem, 3vw, 2.25rem)", fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.025em", marginTop: "0.25rem" }}>
-            {headingTitle}
-          </h1>
-          <p style={{ fontSize: "0.8125rem", color: "var(--ink-muted)", marginTop: "0.25rem" }}>
-            {activeCategory?.description || `Showing ${products.length} of ${meta.total} curated items`}
-          </p>
-        </div>
-      </div>
-
-      {/* Crawlable Subcategory Links */}
-      {subcategories.length > 0 && (
-        <div className="mb-5 flex flex-wrap gap-2">
-          {subcategories.map((sub) => (
-            <Link
-              key={sub._id}
-              to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
-              className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
-              style={{ textDecoration: "none" }}
-            >
-              {sub.name}
-            </Link>
-          ))}
-        </div>
-      )}
-
-      {/* Control Bar */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "0.75rem",
-          borderBottom: "1px solid var(--border)",
-          paddingBottom: "1rem",
-          marginBottom: "1.5rem",
-        }}
-      >
-        <button
-          onClick={() => setIsFilterOpen(true)}
-          className="btn-secondary !py-2 !px-4 text-xs lg:hidden"
+      <div className="max-w-6xl mx-auto px-4 sm:px-5 space-y-4">
+        {/* Breadcrumbs */}
+        <nav
+          aria-label="Breadcrumb"
+          className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"
         >
-          <SlidersHorizontal size={14} /> Filter Products
-        </button>
-
-        {/* Active Chips */}
-        <div className="flex flex-wrap items-center gap-2">
-          {activeCategorySlug && (
-            <span className="badge badge-accent flex items-center gap-1.5 py-1 px-2.5">
-              {categoryName || "Category"}
-              <X size={12} className="cursor-pointer" onClick={() => updateFilters({ category: undefined })} />
+          <Link to="/" className="hover:text-amber-600 no-underline text-inherit transition-colors">
+            Home
+          </Link>
+          <ChevronRight size={12} />
+          {categoryName ? (
+            <>
+              <Link to="/shop" className="hover:text-amber-600 no-underline text-inherit transition-colors">
+                Shop
+              </Link>
+              {Array.isArray(activeCategory?.ancestors) &&
+                activeCategory.ancestors.map((anc) => (
+                  <span key={anc._id} className="inline-flex items-center gap-1.5">
+                    <ChevronRight size={12} />
+                    <Link
+                      to={`/category/${encodeURIComponent(anc.slug)}`}
+                      className="hover:text-amber-600 no-underline text-inherit transition-colors"
+                    >
+                      {anc.name}
+                    </Link>
+                  </span>
+                ))}
+              <ChevronRight size={12} />
+              <span className="font-semibold text-slate-900 dark:text-slate-100">{categoryName}</span>
+            </>
+          ) : (
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {priceChipLabel ? `Shop (${priceChipLabel})` : "Shop"}
             </span>
           )}
-          {filters.search && (
-            <span className="badge badge-accent flex items-center gap-1.5 py-1 px-2.5">
-              "{filters.search}"
-              <X size={12} className="cursor-pointer" onClick={() => updateFilters({ search: undefined })} />
-            </span>
-          )}
-          {(activeCategorySlug || filters.search || filters.minPrice) && (
-            <button
-              onClick={clearFilters}
-              style={{
-                fontSize: "0.75rem",
-                fontWeight: 600,
-                color: "var(--accent)",
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                textDecoration: "underline",
-              }}
-            >
-              Clear Filters
-            </button>
-          )}
-        </div>
+        </nav>
 
-        <div className="ml-auto flex items-center gap-2">
-          <span style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }} className="hidden sm:inline">Sort By:</span>
-          <select
-            value={filters.sort || "popular"}
-            onChange={(e) => updateFilters({ sort: e.target.value })}
-            style={{
-              borderRadius: "0.75rem",
-              border: "1.5px solid var(--border)",
-              backgroundColor: "var(--surface)",
-              color: "var(--ink)",
-              padding: "0.45rem 0.85rem",
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              outline: "none",
-              cursor: "pointer",
-              boxShadow: "var(--shadow-xs)",
-              transition: "border-color 0.15s",
-            }}
-          >
-            {sortOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
+        {/* Subcategory Pills */}
+        {subcategories.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {subcategories.map((sub) => (
+              <Link
+                key={sub._id}
+                to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
+                className="rounded-full border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#15171C] px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-amber-500 no-underline transition-colors"
+              >
+                {sub.name}
+              </Link>
             ))}
-          </select>
-        </div>
-      </div>
+          </div>
+        )}
 
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[240px_1fr]">
-        <div className="hidden lg:block">
-          <div style={{ position: "sticky", top: "5.5rem" }}>
+        {/* Main Split Layout: Sticky Filter Sidebar + v5 Clean Bento Catalog Card */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[240px_1fr] items-start">
+          <div className="hidden lg:block sticky top-28">
             <FilterSidebar filters={filters} onChange={updateFilters} onClear={clearFilters} />
           </div>
-        </div>
 
-        {/* Mobile Filter Drawer */}
-        {isFilterOpen && (
-          <div className="fixed inset-0 z-[95] lg:hidden">
-            <div
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => setIsFilterOpen(false)}
-            />
-            <div
-              style={{
-                backgroundColor: "var(--bg)",
-                borderColor: "var(--border)",
-                boxShadow: "var(--shadow-2xl)",
-              }}
-              className="absolute left-0 top-0 h-full w-full max-w-xs overflow-y-auto p-5 border-r"
-            >
-              <div className="flex items-center justify-between mb-4">
-                <span style={{ fontSize: "0.875rem", fontWeight: 700, color: "var(--ink)" }}>Filter Products</span>
+          {/* Mobile Filter Drawer */}
+          {isFilterOpen && (
+            <div className="fixed inset-0 z-[95] lg:hidden">
+              <div
+                className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+                onClick={() => setIsFilterOpen(false)}
+              />
+              <div className="absolute left-0 top-0 h-full w-full max-w-xs overflow-y-auto p-4 bg-[#F4F4F6] dark:bg-[#0D0E11] border-r border-slate-200 dark:border-neutral-800">
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-sm font-bold">Filter Products</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsFilterOpen(false)}
+                    className="btn-icon"
+                    aria-label="Close filters"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <FilterSidebar
+                  filters={filters}
+                  onChange={(f) => {
+                    updateFilters(f);
+                    setIsFilterOpen(false);
+                  }}
+                  onClear={() => {
+                    clearFilters();
+                    setIsFilterOpen(false);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Right Bento Container */}
+          <div
+            id="shop-products-grid"
+            className="bg-white dark:bg-[#15171C] border border-slate-200/70 dark:border-neutral-800 rounded-2xl p-4 sm:p-5 shadow-xs"
+          >
+            {/* Header + Sort Row */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 mb-4 border-b border-slate-100 dark:border-neutral-800">
+              <div>
+                <h1 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 m-0">
+                  {headingTitle}
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isLoading
+                    ? "Loading products..."
+                    : `Showing ${products.length} of ${meta.total} curated items`}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setIsFilterOpen(false)}
-                  className="btn-icon"
-                  aria-label="Close filters"
+                  type="button"
+                  onClick={() => setIsFilterOpen(true)}
+                  className="lg:hidden inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
                 >
-                  <X size={18} />
+                  <SlidersHorizontal size={13} className="text-amber-500" />
+                  <span>Filters</span>
+                </button>
+
+                <select
+                  value={filters.sort || "popular"}
+                  onChange={(e) => updateFilters({ sort: e.target.value })}
+                  aria-label="Sort products"
+                  className="rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50 dark:bg-neutral-900 text-slate-800 dark:text-slate-100 px-3 py-1.5 text-xs font-semibold outline-none cursor-pointer"
+                >
+                  {sortOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Applied Filter Chips */}
+            {hasAnyActiveFilter && (
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                {activeCategorySlug && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-3 py-1 text-xs font-bold">
+                    {categoryName || "Category"}
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ category: undefined })}
+                      aria-label="Remove category filter"
+                      className="bg-transparent border-none cursor-pointer p-0 text-inherit flex items-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
+
+                {filters.search && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-3 py-1 text-xs font-bold">
+                    &ldquo;{filters.search}&rdquo;
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ search: undefined })}
+                      aria-label="Remove search filter"
+                      className="bg-transparent border-none cursor-pointer p-0 text-inherit flex items-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
+
+                {priceChipLabel && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 text-slate-950 px-3 py-1 text-xs font-bold">
+                    {priceChipLabel}
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ minPrice: undefined, maxPrice: undefined })}
+                      aria-label="Remove price filter"
+                      className="bg-transparent border-none cursor-pointer p-0 text-slate-950 flex items-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
+
+                {minRatingParam && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-3 py-1 text-xs font-bold">
+                    {minRatingParam}★ &amp; above
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ minRating: undefined })}
+                      aria-label="Remove rating filter"
+                      className="bg-transparent border-none cursor-pointer p-0 text-inherit flex items-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
+
+                {brandParam && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-3 py-1 text-xs font-bold">
+                    {formatSlugLabel(brandParam)}
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ brand: undefined })}
+                      aria-label="Remove brand filter"
+                      className="bg-transparent border-none cursor-pointer p-0 text-inherit flex items-center"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline bg-transparent border-none cursor-pointer px-1"
+                >
+                  Clear All
                 </button>
               </div>
-              <FilterSidebar
-                filters={filters}
-                onChange={(f) => {
-                  updateFilters(f);
-                  setIsFilterOpen(false);
-                }}
-                onClear={() => {
-                  clearFilters();
-                  setIsFilterOpen(false);
-                }}
-              />
-            </div>
-          </div>
-        )}
+            )}
 
-        <div>
-          <ProductGrid products={products} isLoading={isLoading} emptyMessage="No products match your criteria" hasSidebar={true} />
-          <div ref={loadMoreRef} style={{ minHeight: "1px", marginTop: "2rem" }} aria-hidden="true" />
-          {isLoadingMore && (
-            <div className="flex items-center justify-center gap-2 py-6 text-[var(--ink-muted)] text-xs font-semibold">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
-              Loading more products...
-            </div>
-          )}
-          {!isLoading && !isLoadingMore && meta.page >= meta.totalPages && products.length > 0 && (
-            <div className="text-center py-8 text-xs text-[var(--ink-muted)] border-t border-[var(--border)] mt-8">
-              Showing all <strong className="text-[var(--ink)]">{meta.total}</strong> products in this collection
-            </div>
-          )}
+            <ProductGrid
+              products={products}
+              isLoading={isLoading}
+              emptyMessage="No products match your selected filters"
+              hasSidebar={true}
+            />
+
+            <div ref={loadMoreRef} style={{ minHeight: "1px", marginTop: "1.5rem" }} aria-hidden="true" />
+            {isLoadingMore && (
+              <div className="flex items-center justify-center gap-2 py-4 text-slate-500 text-xs font-semibold">
+                <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+                Loading more products...
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
