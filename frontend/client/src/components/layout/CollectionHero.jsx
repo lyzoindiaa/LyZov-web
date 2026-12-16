@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import heroBannerAppliances from "../../assets/hero-banner-appliances.jpg";
-import heroBannerLifestyle from "../../assets/hero-banner-lifestyle.jpg";
-import heroBannerCouple from "../../assets/hero-banner-couple.jpg";
+import heroBannerAppliances from "../../assets/lyzov-smart-kitchen-home-appliances-banner.jpg";
+import heroBannerLifestyle from "../../assets/lyzov-kids-toys-gifts-electronics-banner.jpg";
+import heroBannerCouple from "../../assets/lyzov-biggest-season-sale-online-shopping-banner.jpg";
 
 const AUTO_ADVANCE_MS = 5000;
 
