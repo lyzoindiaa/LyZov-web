@@ -1,8 +1,9 @@
 /** Mirrors backend shippingPlatforms — used for URL hints before save. */
 export const SHIPPING_PLATFORMS = [
-  { id: "delhivery", label: "Delhivery", trackingUrlTemplate: "https://www.delhivery.com/track/package/{awb}" },
+  { id: "shiprocket", label: "Shiprocket", trackingUrlTemplate: "https://shiprocket.co/tracking/{awb}" },
   { id: "bluedart", label: "Blue Dart", trackingUrlTemplate: "https://www.bluedart.com/web/guest/trackdartresult?trackNo={awb}" },
   { id: "dtdc", label: "DTDC", trackingUrlTemplate: "https://www.dtdc.in/tracking.asp?strCnno={awb}" },
+  { id: "xpressbees", label: "Xpressbees", trackingUrlTemplate: "https://www.xpressbees.com/shipment/tracking?awbNo={awb}" },
   { id: "indiapost", label: "India Post", trackingUrlTemplate: "https://www.indiapost.gov.in/_layouts/15/DOP.Portal.Tracking/TrackConsignment.aspx?consignment={awb}" },
   { id: "ekart", label: "Ekart / Flipkart Logistics", trackingUrlTemplate: "" },
   { id: "other", label: "Other (custom link)", trackingUrlTemplate: "" },

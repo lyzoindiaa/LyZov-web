@@ -26,7 +26,7 @@ const {
   buildDefaultShipmentEmailText,
 } = require("../config/shippingPlatforms");
 const Shipment = require("../models/Shipment");
-const delhiveryService = require("../services/delhiveryService");
+const shiprocketService = require("../services/shiprocketService");
 const { restoreStockForItems, deductStockForItems } = require("../services/stockService");
 const { refundPayment } = require("../services/paymentService");
 const {
@@ -153,6 +153,39 @@ const attachParentReturnMetadata = async (formatted, parentOrderId) => {
   return formatted;
 };
 
+const attachShipmentsToOrder = async (formatted, orderId) => {
+  if (!orderId || mongoose.connection?.readyState !== 1) return formatted;
+  try {
+    const shipments = await Shipment.find({ order: orderId }).sort("-createdAt").lean();
+    formatted.shipments = shipments || [];
+  } catch {
+    formatted.shipments = [];
+  }
+  return formatted;
+};
+
+const cancelShiprocketShipmentIfActive = async (shipment, logPrefix = "[Shiprocket]") => {
+  if (!shipment) return;
+  if (shiprocketService.isEnabled()) {
+    if (shipment.waybillNumber) {
+      try {
+        await shiprocketService.cancelShipmentAwbs([shipment.waybillNumber]);
+      } catch (err) {
+        console.error(`${logPrefix} AWB cancel warning:`, err.message);
+      }
+    }
+    if (shipment.shiprocketOrderId) {
+      try {
+        await shiprocketService.cancelOrders([shipment.shiprocketOrderId]);
+      } catch (err) {
+        console.error(`${logPrefix} Order cancel warning:`, err.message);
+      }
+    }
+  }
+  shipment.status = "Cancelled";
+  await shipment.save();
+};
+
 const syncSubOrderShipmentToParent = async (subOrder, { platformLabel }) => {
   if (!subOrder?.parentOrder) return;
   const trackingPatch = {
@@ -199,6 +232,7 @@ const getOrderById = asyncHandler(async (req, res) => {
       formatted.orderNumber = subOrder.subOrderNumber;
       formatted.user = subOrder.customer;
       await attachParentReturnMetadata(formatted, subOrder.parentOrder);
+      await attachShipmentsToOrder(formatted, subOrder.parentOrder);
       return sendSuccess(res, 200, "Sub-order fetched successfully", formatted);
     }
   }
@@ -228,10 +262,13 @@ const getOrderById = asyncHandler(async (req, res) => {
     formatted.orderNumber = sellerSubOrder.subOrderNumber;
     formatted.user = sellerSubOrder.customer;
     await attachParentReturnMetadata(formatted, sellerSubOrder.parentOrder);
+    await attachShipmentsToOrder(formatted, sellerSubOrder.parentOrder);
     return sendSuccess(res, 200, "Sub-order fetched successfully", formatted);
   }
 
-  return sendSuccess(res, 200, "Order fetched successfully", order);
+  const orderObj = order.toObject ? order.toObject() : order;
+  await attachShipmentsToOrder(orderObj, order._id);
+  return sendSuccess(res, 200, "Order fetched successfully", orderObj);
 });
 
 // @desc    Cancel an order (Customer or Admin)
@@ -274,19 +311,11 @@ const cancelOrder = asyncHandler(async (req, res) => {
   // Cancel active shipment record
   const shipment = await Shipment.findOne({
     order: order._id,
-    status: { $nin: ["Cancelled", "Returned", "RTO"] },
+    status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
   });
 
   if (shipment) {
-    if (shipment.waybillNumber) {
-      try {
-        await delhiveryService.cancelOrder(shipment.waybillNumber);
-      } catch (delhiveryErr) {
-        console.error("[Delhivery] Cancellation API call failed:", delhiveryErr.message);
-      }
-    }
-    shipment.status = "Cancelled";
-    await shipment.save();
+    await cancelShiprocketShipmentIfActive(shipment, "[Shiprocket]");
   }
 
   const reason = req.body.reason || (isAdminOrSeller && !isOwner ? "Cancelled by admin" : "Cancelled by customer");
@@ -378,19 +407,11 @@ const adminCancelOrder = asyncHandler(async (req, res) => {
 
   const shipment = await Shipment.findOne({
     order: order._id,
-    status: { $nin: ["Cancelled", "Returned", "RTO"] },
+    status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
   });
 
   if (shipment) {
-    if (shipment.waybillNumber) {
-      try {
-        await delhiveryService.cancelOrder(shipment.waybillNumber);
-      } catch (delhiveryErr) {
-        console.error("[Delhivery] Admin cancellation API call failed:", delhiveryErr.message);
-      }
-    }
-    shipment.status = "Cancelled";
-    await shipment.save();
+    await cancelShiprocketShipmentIfActive(shipment, "[Shiprocket Admin]");
   }
 
   const reason = req.body.reason || "Cancelled by admin";
@@ -511,7 +532,7 @@ const returnRequest = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, `${isExchange ? "Exchange" : "Return"} request submitted successfully`, order);
 });
 
-// @desc    Admin approves return & schedules Delhivery reverse pickup
+// @desc    Admin approves return & schedules Shiprocket reverse pickup
 // @route   POST /api/orders/:id/approve-return
 // @access  Private/Admin
 const approveReturn = asyncHandler(async (req, res) => {
@@ -523,79 +544,93 @@ const approveReturn = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("No pending return request to approve for this order");
   }
 
-  const pickupWarehouse = req.body.pickupWarehouseName || process.env.DELHIVERY_PICKUP_LOCATION || "Primary Warehouse";
-  const warehousePin = req.body.warehousePincode || process.env.DELHIVERY_WAREHOUSE_PINCODE || "110001";
+  const pickupWarehouse = req.body.pickupWarehouseName || shiprocketService.defaultPickupLocation;
+  const warehousePin = req.body.warehousePincode || shiprocketService.defaultWarehousePincode;
 
-  const reversePayload = {
-    name: order.shippingAddress.fullName,
-    add: `${order.shippingAddress.addressLine1} ${order.shippingAddress.addressLine2 || ""}`.trim(),
-    pin: order.shippingAddress.postalCode,
-    city: order.shippingAddress.city,
-    state: order.shippingAddress.state,
-    country: order.shippingAddress.country || "India",
-    phone: order.shippingAddress.phone,
-    order: `${order.orderNumber}-RET`,
-    payment_mode: "Pickup",
-    return_pin: warehousePin,
-    pickup_location: {
-      name: pickupWarehouse,
-    },
-    products_desc: order.items.map((i) => i.name).join(", "),
-    total_amount: order.totalPrice,
-    cod_amount: 0,
-  };
+  const reversePayload = shiprocketService.buildReturnOrderPayload(order, {
+    ...(req.body || {}),
+    warehousePincode: warehousePin,
+  });
 
-  // Delhivery reverse pickup dispatch paused — assigning standard return waybill
-  const waybillNumber = `REV-${Date.now()}`;
-  /*
+  let srOrderId = null;
+  let srShipmentId = null;
+  let waybillNumber = shiprocketService.isEnabled() ? null : `REV-SR-${Date.now()}`;
+  let courierName = "Shiprocket";
   let reversePickupResult = null;
-  try {
-    reversePickupResult = await delhiveryService.createReversePickup(reversePayload);
-    if (reversePickupResult?.packages && reversePickupResult.packages.length > 0) {
-      waybillNumber = reversePickupResult.packages[0].waybill;
+
+  if (shiprocketService.isEnabled()) {
+    try {
+      reversePickupResult = await shiprocketService.createReturnOrder(reversePayload);
+      srOrderId = reversePickupResult?.order_id ? Number(reversePickupResult.order_id) : null;
+      srShipmentId = reversePickupResult?.shipment_id ? Number(reversePickupResult.shipment_id) : null;
+      if (!srOrderId && !srShipmentId) {
+        throw ApiError.internal(
+          reversePickupResult?.message || "Shiprocket rejected reverse return creation"
+        );
+      }
+      waybillNumber = reversePickupResult?.awb_code
+        ? String(reversePickupResult.awb_code).trim()
+        : null;
+      courierName = reversePickupResult?.courier_name || "Shiprocket";
+    } catch (srErr) {
+      console.error("[Shiprocket] Reverse pickup error:", srErr.response?.data || srErr.message);
+      if (srErr instanceof ApiError) throw srErr;
+      throw ApiError.internal(`Shiprocket reverse pickup failed: ${srErr.message}`);
     }
-  } catch (delhiveryErr) {
-    console.error("[Delhivery] Reverse pickup error:", delhiveryErr.response?.data || delhiveryErr.message);
   }
-  */
 
   // Create reverse Shipment record
   const returnShipment = new Shipment({
     order: order._id,
     vendor: req.user?._id || order.user,
+    direction: "reverse",
+    provider: "shiprocket",
+    channelOrderId: reversePayload.order_id,
+    shiprocketOrderId: srOrderId,
+    shiprocketShipmentId: srShipmentId,
     pickupWarehouseName: pickupWarehouse,
     waybillNumber,
+    courierName,
+    courier: courierName,
     paymentMode: "Pickup",
-    status: "Manifested",
-    isTest: process.env.DELHIVERY_ENV !== "production",
-    courier: "delhivery",
+    dimensions: shiprocketService.extractPackageMetrics(order, req.body || {}),
+    trackingUrl: waybillNumber ? `https://shiprocket.co/tracking/${encodeURIComponent(waybillNumber)}` : "",
+    status: waybillNumber ? "AWB Assigned" : "Created",
+    isTest: !shiprocketService.isEnabled(),
   });
   await returnShipment.save();
 
   order.returnStatus = "Approved";
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
   order.statusHistory.push({
     status: order.orderStatus,
-    note: `Return approved by admin. Reverse pickup scheduled with waybill: ${waybillNumber}`,
+    note: waybillNumber
+      ? `Return approved by admin. Reverse pickup scheduled via Shiprocket (AWB: ${waybillNumber})`
+      : `Return approved by admin. Reverse return order created in Shiprocket (Order ID: ${srOrderId})`,
   });
   await order.save();
 
   await Notification.create({
     user: order.user,
     title: "Return Request Approved",
-    message: `Your return request for order ${order.orderNumber} has been approved. Courier pickup AWB: ${waybillNumber}.`,
+    message: waybillNumber
+      ? `Your return request for order ${order.orderNumber} has been approved. Courier pickup AWB: ${waybillNumber}.`
+      : `Your return request for order ${order.orderNumber} has been approved and pickup is being scheduled.`,
     type: "order",
     link: `/dashboard/orders/${order._id}`,
   }).catch(() => {});
 
   await emailCustomerOrderStatusUpdate(order, {
     newStatus: order.orderStatus,
-    note: `Return approved. Courier reverse pickup AWB: ${waybillNumber}`,
+    note: waybillNumber
+      ? `Return approved. Courier reverse pickup AWB: ${waybillNumber}`
+      : `Return approved. Shiprocket reverse pickup is being arranged.`,
   }).catch((err) => console.error("[EmailService] Return approval email error:", err.message));
 
   return sendSuccess(res, 200, "Return approved and reverse pickup scheduled successfully", {
     order,
     shipment: returnShipment,
-    delhivery: null,
+    shiprocket: reversePickupResult,
   });
 });
 

@@ -12,7 +12,7 @@ export const STORE_FAQS = [
   {
     question: "How long does LyZov take to deliver orders in India?",
     answer:
-      "Orders are quality-checked and dispatched within 24–48 business hours. Delivery typically takes 3–7 business days across 19,000+ serviceable Indian pincodes via Delhivery, Blue Dart, DTDC, and partner couriers.",
+      "Orders are quality-checked and dispatched within 24–48 business hours. Delivery typically takes 3–7 business days across 19,000+ serviceable Indian pincodes via Shiprocket, Blue Dart, DTDC, Xpressbees, and partner couriers.",
   },
   {
     question: "What is LyZov's return and replacement policy?",

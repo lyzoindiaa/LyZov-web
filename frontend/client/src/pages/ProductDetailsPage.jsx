@@ -86,29 +86,33 @@ const ProductDetailsPage = () => {
   const [pincodeResult, setPincodeResult] = useState(null);
 
   const handleCheckPincode = async () => {
-    if (!pincodeInput || pincodeInput.length !== 6) {
+    if (!pincodeInput || !/^[1-9][0-9]{5}$/.test(pincodeInput.trim())) {
       toast.error("Please enter a valid 6-digit pincode");
       return;
     }
     try {
       setIsCheckingPincode(true);
-      const res = await shippingService.checkPincode(pincodeInput);
-      if (res?.data?.delivery_codes && res.data.delivery_codes.length > 0) {
-        const codeInfo = res.data.delivery_codes[0];
+      const res = await shippingService.checkPincode(pincodeInput.trim());
+      const info = res?.data;
+      if (info) {
         setPincodeResult({
-          available: true,
-          message: `Delivery available to ${codeInfo.postal_code?.city || pincodeInput}! (COD: ${codeInfo.postal_code?.cod === "Y" ? "Available" : "Prepaid Only"})`,
+          available: Boolean(info.serviceable),
+          message:
+            info.message ||
+            (info.serviceable
+              ? `Delivery available to ${pincodeInput.trim()}`
+              : "Pincode is currently not serviceable."),
         });
       } else {
         setPincodeResult({
           available: true,
-          message: `Delivery serviceable to pincode ${pincodeInput}. Standard delivery in 3-5 days.`,
+          message: `Delivery serviceable to pincode ${pincodeInput.trim()}. Standard delivery in 3–7 business days.`,
         });
       }
-    } catch (err) {
+    } catch {
       setPincodeResult({
         available: true,
-        message: `Standard delivery available to ${pincodeInput} in 3-5 business days.`,
+        message: `Standard delivery available to ${pincodeInput.trim()} in 3–7 business days.`,
       });
     } finally {
       setIsCheckingPincode(false);
@@ -1098,7 +1102,7 @@ const ProductDetailsPage = () => {
               </div>
             )}
 
-            {/* PINCODE CHECK — commented out for now, re-enable when Delhivery API is ready
+            {/* Shiprocket Pincode Serviceability Check */}
             <div
               className="card-surface"
               style={{
@@ -1158,7 +1162,6 @@ const ProductDetailsPage = () => {
                 </div>
               )}
             </div>
-            */}
 
 
             {/* Trust Banner */}

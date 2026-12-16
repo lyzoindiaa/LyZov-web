@@ -3,7 +3,6 @@ import { useNavigate, Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Package, AlertTriangle, Truck } from "lucide-react";
 import { orderService } from "../../services/cartService";
-// import { shippingService } from "../../services/shippingService"; // [DELHIVERY PAUSED]
 import { formatCurrency, formatDateTime } from "../../utils/formatters";
 import Modal from "../../components/ui/Modal";
 import Button from "../../components/ui/Button";
@@ -27,14 +26,11 @@ const AdminOrdersPage = () => {
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
-  const [manifestingId, setManifestingId] = useState(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
 
   // Delivered confirmation modal state
   const [pendingDelivery, setPendingDelivery] = useState(null); // { orderId, order }
   const [isConfirming, setIsConfirming] = useState(false);
-
-  // [DELHIVERY PAUSED] const [manifestingId, setManifestingId] = useState(null);
 
   const loadOrders = async (page = pagination.page, limit = pagination.limit) => {
     setIsLoading(true);
@@ -224,7 +220,7 @@ const AdminOrdersPage = () => {
                           {/* Tracking number */}
                           {order.trackingNumber && (
                             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
-                              <span>AWB:</span>
+                              <span>{order.shippingPlatformLabel || "AWB"}:</span>
                               <span className="font-mono">{order.trackingNumber}</span>
                             </div>
                           )}
@@ -234,7 +230,7 @@ const AdminOrdersPage = () => {
                               to={`/seller/orders/${order._id}`}
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg,rgba(197,160,89,0.12))] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold hover:opacity-80 transition-opacity"
                             >
-                              <Truck size={11} /> + Assign AWB
+                              <Truck size={11} /> + Ship Order
                             </Link>
                           )}
 

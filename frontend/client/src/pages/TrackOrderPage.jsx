@@ -338,11 +338,20 @@ const TrackOrderPage = () => {
                   <Truck size={18} style={{ color: "var(--accent)" }} />
                 </div>
                 <div>
-                  <p style={{ fontSize: "0.6875rem", color: "var(--ink-muted)", fontWeight: 600 }}>Tracking / AWB Number</p>
+                  <p style={{ fontSize: "0.6875rem", color: "var(--ink-muted)", fontWeight: 600 }}>
+                    {result.shippingPlatformLabel ? `${result.shippingPlatformLabel} · ` : ""}Tracking / AWB Number
+                  </p>
                   <p style={{ fontFamily: "var(--font-mono, monospace)", fontWeight: 800, fontSize: "1rem", color: "var(--accent)" }}>{result.trackingNumber}</p>
                 </div>
               </div>
-              <span style={{ fontSize: "0.6875rem", padding: "0.25rem 0.75rem", borderRadius: "9999px", backgroundColor: "var(--accent-bg)", color: "var(--accent)", fontWeight: 700 }}>Active</span>
+              <a
+                href={result.trackingUrl || `https://shiprocket.co/tracking/${encodeURIComponent(result.trackingNumber)}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ fontSize: "0.75rem", padding: "0.4rem 0.85rem", borderRadius: "9999px", backgroundColor: "var(--accent)", color: "#fff", fontWeight: 700, textDecoration: "none" }}
+              >
+                Track Live on Courier ↗
+              </a>
             </div>
           ) : (
             !TERMINAL_STATUSES.includes(result.orderStatus) && (

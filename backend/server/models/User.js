@@ -113,6 +113,11 @@ const userSchema = new mongoose.Schema(
         postalCode: { type: String, default: "" },
         country: { type: String, default: "India" },
       },
+      shiprocketPickupLocation: {
+        type: String,
+        trim: true,
+        default: "",
+      },
       bankDetails: {
         accountHolderName: { type: String, default: "" },
         accountNumber: { type: String, default: "" },

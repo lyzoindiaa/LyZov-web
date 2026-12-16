@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { orderService } from "../../services/cartService";
+import { shippingService } from "../../services/shippingService";
 import { formatCurrency, formatDateTime } from "../../utils/formatters";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
@@ -62,6 +63,29 @@ const OrderDetailsPage = () => {
   const [returnReason, setReturnReason] = useState(returnReasons[0]);
   const [exchangeDetails, setExchangeDetails] = useState("");
   const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
+
+  // Live Shiprocket tracking scans
+  const [liveTracking, setLiveTracking] = useState(null);
+  const [isLoadingTracking, setIsLoadingTracking] = useState(false);
+  const [showScans, setShowScans] = useState(false);
+
+  const handleFetchLiveScans = async () => {
+    if (!order?.trackingNumber) return;
+    if (showScans && liveTracking) {
+      setShowScans(false);
+      return;
+    }
+    try {
+      setIsLoadingTracking(true);
+      setShowScans(true);
+      const res = await shippingService.trackOrder(order.trackingNumber);
+      setLiveTracking(res?.data || null);
+    } catch {
+      toast.error("Could not fetch live courier scan history right now.");
+    } finally {
+      setIsLoadingTracking(false);
+    }
+  };
 
   const loadOrder = () => {
     orderService
@@ -185,33 +209,86 @@ const OrderDetailsPage = () => {
 
       {/* Courier Tracking Card */}
       {order.trackingNumber && (
-        <div className="card-surface flex flex-wrap items-center justify-between gap-4 p-4 border border-blue-200 dark:border-blue-900/40">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-300">
-              <Truck size={20} />
+        <div className="card-surface flex flex-col gap-3 p-4 border border-blue-200 dark:border-blue-900/40">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+                <Truck size={20} />
+              </div>
+              <div>
+                <p className="text-xs text-stone">
+                  {order.shippingPlatformLabel || "Shiprocket Partner"} · Courier Tracking
+                </p>
+                <p className="text-sm font-semibold">Your Order is on the Way!</p>
+                <p className="font-mono text-xs text-[var(--accent)] font-bold">
+                  AWB: {order.trackingNumber}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-stone">Courier Tracking</p>
-              {/* [DELHIVERY PAUSED] Previously branded as 'Delhivery Express'. Now shows generic courier info. */}
-              <p className="text-sm font-semibold">Your Order is on the Way!</p>
-              <p className="font-mono text-xs text-[var(--accent)] font-bold">
-                AWB: {order.trackingNumber}
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleFetchLiveScans}
+                disabled={isLoadingTracking}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] hover:opacity-90 disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={isLoadingTracking ? "animate-spin" : ""} />
+                {showScans ? "Hide Scans" : "View Live Scans"}
+              </button>
+              <a
+                href={order.trackingUrl || `https://shiprocket.co/tracking/${encodeURIComponent(order.trackingNumber)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+              >
+                Track Live Shipment <ExternalLink size={13} />
+              </a>
             </div>
           </div>
-          {/* [DELHIVERY PAUSED] — 'Track Live on Delhivery' external link commented out.
-          <a
-            href={`https://www.delhivery.com/track/package/${order.trackingNumber}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
-          >
-            Track Live on Delhivery <ExternalLink size={13} />
-          </a>
-          */}
-          <span className="text-xs text-stone">
-            Estimated delivery: <strong>7–10 business days</strong> from order date.
-          </span>
+
+          {showScans && (
+            <div className="mt-1 border-t border-hairline pt-3 dark:border-hairline-dark">
+              {isLoadingTracking ? (
+                <p className="text-xs text-stone">Fetching courier scan updates...</p>
+              ) : (
+                (() => {
+                  const activeForwardShipment = (order.shipments || []).find((s) => s.direction !== "reverse");
+                  const scans = liveTracking?.scans?.length
+                    ? liveTracking.scans
+                    : activeForwardShipment?.scans || [];
+                  const etd = liveTracking?.etd || activeForwardShipment?.etd;
+                  if (scans.length === 0) {
+                    return (
+                      <p className="text-xs text-stone">
+                        Shipment status: <strong>{liveTracking?.currentStatus || activeForwardShipment?.status || "Manifested"}</strong>
+                        {etd ? ` · Expected delivery: ${etd}` : " · Scan milestones will appear once picked up by the courier."}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="flex flex-col gap-2">
+                      {etd && (
+                        <p className="text-xs text-stone">
+                          Estimated Delivery: <strong className="text-[var(--ink)]">{etd}</strong>
+                        </p>
+                      )}
+                      <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                        {scans.map((scan, idx) => (
+                          <div key={idx} className="flex items-start justify-between gap-3 text-xs border-l-2 border-[var(--accent)] pl-3 py-0.5">
+                            <div>
+                              <p className="font-semibold text-[var(--ink)]">{scan.activity || scan.status}</p>
+                              {scan.location && <p className="text-stone">{scan.location}</p>}
+                            </div>
+                            <span className="text-[11px] text-stone whitespace-nowrap">{scan.date}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+          )}
         </div>
       )}
 

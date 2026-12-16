@@ -9,14 +9,17 @@ const emailTemplates = require("../utils/emailTemplates");
 const emailService = require("../services/emailService");
 
 test("Shipment Tracking Flow — Platform tracking URL generation", () => {
-  const delhiveryUrl = buildTrackingUrl("delhivery", "123456789");
-  assert.strictEqual(delhiveryUrl, "https://www.delhivery.com/track/package/123456789");
+  const shiprocketUrl = buildTrackingUrl("shiprocket", "123456789");
+  assert.strictEqual(shiprocketUrl, "https://shiprocket.co/tracking/123456789");
 
   const bluedartUrl = buildTrackingUrl("bluedart", "BD98765");
   assert.strictEqual(bluedartUrl, "https://www.bluedart.com/web/guest/trackdartresult?trackNo=BD98765");
 
   const dtdcUrl = buildTrackingUrl("dtdc", "DT112233");
   assert.strictEqual(dtdcUrl, "https://www.dtdc.in/tracking.asp?strCnno=DT112233");
+
+  const xpressbeesUrl = buildTrackingUrl("xpressbees", "XB556677");
+  assert.strictEqual(xpressbeesUrl, "https://www.xpressbees.com/shipment/tracking?awbNo=XB556677");
 
   const customUrl = buildTrackingUrl("other", "123", "https://customcourier.com/track/123");
   assert.strictEqual(customUrl, "https://customcourier.com/track/123");
@@ -42,19 +45,19 @@ test("Shipment Tracking Flow — HTML email template generation with custom sell
   const { subject, html, text } = emailTemplates.shipmentTrackingTemplate({
     order: { _id: "order_123", orderNumber: "ORD-9901", shippingAddress: { fullName: "John Doe" } },
     user: { name: "John Doe" },
-    platformLabel: "Delhivery",
+    platformLabel: "Shiprocket",
     trackingNumber: "142371908234",
-    trackingUrl: "https://www.delhivery.com/track/package/142371908234",
+    trackingUrl: "https://shiprocket.co/tracking/142371908234",
     emailBody: "Your order has been hand-packed with care.\nExpected delivery within 3 days.",
     emailSubject: "Custom Subject: Order ORD-9901 is on its way!",
   });
 
   assert.strictEqual(subject, "Custom Subject: Order ORD-9901 is on its way!");
   assert.ok(html.includes("142371908234"));
-  assert.ok(html.includes("Delhivery"));
+  assert.ok(html.includes("Shiprocket"));
   assert.ok(html.includes("Your order has been hand-packed with care."));
   assert.ok(html.includes("Expected delivery within 3 days."));
-  assert.ok(html.includes("https://www.delhivery.com/track/package/142371908234"));
+  assert.ok(html.includes("https://shiprocket.co/tracking/142371908234"));
 });
 
 test("Shipment Tracking Flow — emailService dispatch", async () => {

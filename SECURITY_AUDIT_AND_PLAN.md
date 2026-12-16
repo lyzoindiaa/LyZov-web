@@ -18,7 +18,7 @@
 | 3 | Test-payment bypass | No `livemode` check → test keys/cards produce orders that are treated as paid | **High** |
 | 4 | Auth/CORS | CORS reflects *every* origin with credentials on `SameSite=None` cookies | **High** |
 | 5 | Sessions | Refresh-token rotation races → **multi-tab random logout**; no cross-tab sync | **High (UX)** |
-| 6 | Webhooks / PII | Unauthenticated Delhivery webhook mutates order state; public tracking can be guessed with 1 digit | **High** |
+| 6 | Webhooks / PII | Unauthenticated shipping webhook mutates order state; public tracking can be guessed with 1 digit | **High** |
 
 **Answer to "do security patches fix the test-payment bypass?"** Not today — nothing in the repo prevents it. §3 (P1–P5) is the patch set; it is also a hard prerequisite for the Razorpay cut-over (the same checks must exist on the new provider).
 
@@ -72,8 +72,8 @@ No per-user/day COD cap, no OTP/phone verification, stock is deducted immediatel
 ### P11 — Exchange/return gaps (Low–Medium)
 `processExchange` accepts `req.body.items` unvalidated (price/qty/product), is non-atomic (double exchange possible), and swallows stock failures with `console.warn` ([:690-730](backend/server/controllers/orderController.js)). `returnStatus:"Refunded"` exists but nothing issues a refund.
 
-### P12 — Unauthenticated Delhivery webhook (High, verified)
-`POST /api/shipping/webhook` is public and un-signed ([shippingRoutes.js:32](backend/server/routes/shippingRoutes.js), [shippingController.js:270](backend/server/controllers/shippingController.js)). Anyone who learns/guesses a waybill can push `Delivered`/`Returned`/`Cancelled` and move orders/returns. **Fix:** shared-secret header/HMAC + IP allowlist + idempotent, forward-only transitions.
+### P12 — Unauthenticated shipping webhook (High, resolved via Shiprocket `x-api-key`)
+`POST /api/shipping/webhook` is public and must validate `x-api-key` (`SHIPROCKET_WEBHOOK_SECRET`) with timing-safe comparison ([shippingRoutes.js](backend/server/routes/shippingRoutes.js), [shippingController.js](backend/server/controllers/shippingController.js)) + idempotent state transitions. Anyone without the secret cannot push `Delivered`/`Returned`/`Cancelled` and move orders/returns.
 
 ### P13 — Public tracking is guessable & leaks PII (High, verified)
 `trackOrderPublic` matches phone with `customerPhone.endsWith(inputPhone) || inputPhone.endsWith(customerPhone)` ([:1148](backend/server/controllers/orderController.js)) — a **single trailing digit** matches. Order numbers are `NC-<base36 time>-<4 digits>`; the route has no rate limit, and the response returns `customerPhone`, recipient name and city/state/pincode. **Fix:** exact normalised match, rate limit + lockout, drop phone from response, add a signed tracking token to confirmation emails.
@@ -207,7 +207,7 @@ Each PR: tests green, CHANGELOG entry, env vars documented, rollback = revert + 
 - **Failure path:** out-of-stock after pay ⇒ auto-refund + clear message; no stock drift.
 - **Coupon:** parallel redemption of single-use coupon ⇒ exactly one succeeds; max-discount and >100% capped.
 - **Cancel race:** 20 parallel cancels ⇒ stock restored once, ≤ 1 refund.
-- **Webhook:** bad/missing signature ⇒ 401; duplicate event id ⇒ no-op; out-of-order events safe; Delhivery webhook without secret ⇒ 401.
+- **Webhook:** bad/missing signature ⇒ 401; duplicate event id ⇒ no-op; out-of-order events safe; Shiprocket webhook without secret ⇒ 401/503.
 - **Tracking:** 1-digit phone ⇒ rejected; rate-limit trips; response omits phone.
 - **Sessions:** two tabs refreshing simultaneously ⇒ both succeed; reuse after grace ⇒ family revoked; idle 29d ⇒ still valid; idle 31d ⇒ expired; password change ⇒ all sessions revoked.
 - **Cross-tab:** logout in tab A ⇒ tab B redirected within 1 s; login in A ⇒ B hydrates; refresh in A ⇒ B reuses token without a network call.
@@ -223,7 +223,7 @@ Each PR: tests green, CHANGELOG entry, env vars documented, rollback = revert + 
 - [ ] `prerenderService`/`sitemapController`: HTML injection into prerendered pages from product fields
 - [ ] `emailService`/support/contact: header injection, rate limits, open relay
 - [ ] `adminAnalytics`: authorisation scope (`/api/seller` is mounted to the *admin* router — [app.js:116-117](backend/server/app.js))
-- [ ] `shippingController` `estimate/track` public endpoints: abuse/cost (Delhivery quota)
+- [x] `shippingController` `pincode/serviceability/track` public endpoints: IP rate-limiting applied (Shiprocket quota protection)
 - [ ] Frontend: `dangerouslySetInnerHTML`, open redirects (`redirectTo`), token/PII in logs, Vercel `vercel.json` headers
 - [ ] Dependency audit (`npm audit`), `xss-clean` (deprecated) replacement, secrets in repo (`frontend/client/.env`, `backend/server/.env` tracked?)
 

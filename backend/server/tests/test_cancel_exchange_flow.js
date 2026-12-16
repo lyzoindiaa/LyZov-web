@@ -15,7 +15,7 @@ const Product = require("../models/Product");
 const Notification = require("../models/Notification");
 const User = require("../models/User");
 const SubOrder = require("../models/SubOrder");
-const delhiveryService = require("../services/delhiveryService");
+const shiprocketService = require("../services/shiprocketService");
 
 // Helper to mock express req, res & next
 function createMockReqRes({ user, params = {}, body = {}, query = {} } = {}) {
@@ -68,8 +68,9 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   let originalProductFindByIdAndUpdate;
   let originalProductFindOneAndUpdate;
   let originalNotificationCreate;
-  let originalDelhiveryCancel;
-  let originalDelhiveryReversePickup;
+  let originalShiprocketCancelAwbs;
+  let originalShiprocketCancelOrders;
+  let originalShiprocketCreateReturn;
   let originalStripeRefund;
   let originalSubOrderFind;
 
@@ -85,8 +86,9 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     originalProductFindByIdAndUpdate = Product.findByIdAndUpdate;
     originalProductFindOneAndUpdate = Product.findOneAndUpdate;
     originalNotificationCreate = Notification.create;
-    originalDelhiveryCancel = delhiveryService.cancelOrder;
-    originalDelhiveryReversePickup = delhiveryService.createReversePickup;
+    originalShiprocketCancelAwbs = shiprocketService.cancelShipmentAwbs;
+    originalShiprocketCancelOrders = shiprocketService.cancelOrders;
+    originalShiprocketCreateReturn = shiprocketService.createReturnOrder;
     originalSubOrderFind = SubOrder.find;
 
     // Default mocks
@@ -123,18 +125,19 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     Product.findByIdAndUpdate = originalProductFindByIdAndUpdate;
     Product.findOneAndUpdate = originalProductFindOneAndUpdate;
     Notification.create = originalNotificationCreate;
-    delhiveryService.cancelOrder = originalDelhiveryCancel;
-    delhiveryService.createReversePickup = originalDelhiveryReversePickup;
+    shiprocketService.cancelShipmentAwbs = originalShiprocketCancelAwbs;
+    shiprocketService.cancelOrders = originalShiprocketCancelOrders;
+    shiprocketService.createReturnOrder = originalShiprocketCreateReturn;
     SubOrder.find = originalSubOrderFind;
   });
 
   // -------------------------------------------------------------
   // CAN-01: Customer cancels 'pending' order (No AWB yet)
   // -------------------------------------------------------------
-  test("CAN-01: Customer cancels pending order (no AWB) -> order status is cancelled, no Delhivery API call", async () => {
-    let delhiveryCalled = false;
-    delhiveryService.cancelOrder = async () => {
-      delhiveryCalled = true;
+  test("CAN-01: Customer cancels pending order (no AWB) -> order status is cancelled, no Shiprocket API call", async () => {
+    let shiprocketCalled = false;
+    shiprocketService.cancelShipmentAwbs = async () => {
+      shiprocketCalled = true;
     };
 
     const mockOrder = {
@@ -164,55 +167,73 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     assert.strictEqual(res.getStatusCode(), 200);
     assert.strictEqual(mockOrder.orderStatus, "cancelled");
     assert.strictEqual(mockOrder.cancelReason, "Changed mind before shipment");
-    assert.strictEqual(delhiveryCalled, false, "Delhivery cancel API should NOT be called when no shipment exists");
+    assert.strictEqual(shiprocketCalled, false, "Shiprocket cancel API should NOT be called when no shipment exists");
   });
 
   // -------------------------------------------------------------
   // CAN-02: Customer cancels 'processing' order (AWB generated)
   // -------------------------------------------------------------
-  test("CAN-02: Customer cancels processing order with AWB -> Delhivery Cancel API is called, Shipment is Cancelled", async () => {
-    let waybillCancelled = null;
-    delhiveryService.cancelOrder = async (waybill) => {
-      waybillCancelled = waybill;
-      return { status: "success" };
+  test("CAN-02: Customer cancels processing order with AWB -> Shiprocket Cancel API is called, Shipment is Cancelled", async () => {
+    const prevEnabled = process.env.SHIPROCKET_ENABLED;
+    const prevEmail = process.env.SHIPROCKET_EMAIL;
+    const prevPass = process.env.SHIPROCKET_PASSWORD;
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "test-password";
+
+    let awbsCancelled = null;
+    shiprocketService.cancelShipmentAwbs = async (awbs) => {
+      awbsCancelled = awbs;
+      return { status: 200 };
     };
+    shiprocketService.cancelOrders = async () => ({ status: 200 });
 
-    const mockOrder = {
-      _id: new mongoose.Types.ObjectId(),
-      orderNumber: "NC-TEST-002",
-      user: userId,
-      orderStatus: "processing",
-      paymentMethod: "cod",
-      isPaid: false,
-      items: [{ product: productId, quantity: 2, price: 1500, name: "Oxford Shirt" }],
-      statusHistory: [],
-      cancelReason: "",
-      save: async function () { return this; },
-    };
+    try {
+      const mockOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-TEST-002",
+        user: userId,
+        orderStatus: "processing",
+        paymentMethod: "cod",
+        isPaid: false,
+        items: [{ product: productId, quantity: 2, price: 1500, name: "Oxford Shirt" }],
+        statusHistory: [],
+        cancelReason: "",
+        save: async function () { return this; },
+      };
 
-    const mockShipment = {
-      _id: new mongoose.Types.ObjectId(),
-      order: mockOrder._id,
-      waybillNumber: "DLV1234567890",
-      status: "Manifested",
-      save: async function () { return this; },
-    };
+      const mockShipment = {
+        _id: new mongoose.Types.ObjectId(),
+        order: mockOrder._id,
+        waybillNumber: "SR1234567890",
+        shiprocketOrderId: 99123,
+        status: "AWB Assigned",
+        save: async function () { return this; },
+      };
 
-    Order.findById = async () => mockOrder;
-    Shipment.findOne = async () => mockShipment;
+      Order.findById = async () => mockOrder;
+      Shipment.findOne = async () => mockShipment;
 
-    const { req, res, next } = createMockReqRes({
-      user: customerUser,
-      params: { id: mockOrder._id.toString() },
-      body: { reason: "Order placed by mistake" },
-    });
+      const { req, res, next } = createMockReqRes({
+        user: customerUser,
+        params: { id: mockOrder._id.toString() },
+        body: { reason: "Order placed by mistake" },
+      });
 
-    await orderController.cancelOrder(req, res, next);
+      await orderController.cancelOrder(req, res, next);
 
-    assert.strictEqual(res.getStatusCode(), 200);
-    assert.strictEqual(mockOrder.orderStatus, "cancelled");
-    assert.strictEqual(mockShipment.status, "Cancelled");
-    assert.strictEqual(waybillCancelled, "DLV1234567890", "Delhivery cancel API must be called with waybill");
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(mockOrder.orderStatus, "cancelled");
+      assert.strictEqual(mockShipment.status, "Cancelled");
+      assert.deepStrictEqual(awbsCancelled, ["SR1234567890"], "Shiprocket cancel API must be called with AWB");
+    } finally {
+      if (prevEnabled === undefined) delete process.env.SHIPROCKET_ENABLED;
+      else process.env.SHIPROCKET_ENABLED = prevEnabled;
+      if (prevEmail === undefined) delete process.env.SHIPROCKET_EMAIL;
+      else process.env.SHIPROCKET_EMAIL = prevEmail;
+      if (prevPass === undefined) delete process.env.SHIPROCKET_PASSWORD;
+      else process.env.SHIPROCKET_PASSWORD = prevPass;
+    }
   });
 
   // -------------------------------------------------------------
@@ -314,16 +335,14 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   });
 
   // -------------------------------------------------------------
-  // RET-03: Admin approves return -> Delhivery reverse pickup triggered & Shipment created
+  // RET-03: Admin approves return -> Shiprocket reverse pickup triggered & Shipment created
   // -------------------------------------------------------------
-  test("RET-03: Admin approves return -> Delhivery reverse pickup triggered, return Shipment created, returnStatus Approved", async () => {
-    let reversePickupCalledWith = null;
-    delhiveryService.createReversePickup = async (payload) => {
-      reversePickupCalledWith = payload;
-      return {
-        packages: [{ waybill: "REV-DELHIVERY-9988" }],
-      };
-    };
+  test("RET-03: Admin approves return -> Shiprocket reverse pickup triggered, return Shipment created, returnStatus Approved", async () => {
+    shiprocketService.createReturnOrder = async () => ({
+      order_id: 9988,
+      shipment_id: 9989,
+      awb_code: "REV-SR-9988",
+    });
 
     const mockOrder = {
       _id: new mongoose.Types.ObjectId(),
@@ -367,12 +386,13 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     assert.ok(createdShipment, "A return shipment document must be created");
     assert.match(createdShipment.waybillNumber, /^REV-/);
     assert.strictEqual(createdShipment.paymentMode, "Pickup");
+    assert.strictEqual(createdShipment.direction, "reverse");
   });
 
   // -------------------------------------------------------------
-  // RET-04: Delhivery Webhook receives 'Picked Up' event
+  // RET-04: Shiprocket Webhook receives 'Picked Up' event
   // -------------------------------------------------------------
-  test("RET-04: Delhivery Webhook receives Picked Up event -> Shipment status and Order returnStatus update to Picked Up", async () => {
+  test("RET-04: Shiprocket Webhook receives Picked Up event -> Shipment status and Order returnStatus update to Picked Up", async () => {
     const mockOrder = {
       _id: new mongoose.Types.ObjectId(),
       orderNumber: "NC-TEST-007",
@@ -386,19 +406,21 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     const mockShipment = {
       _id: new mongoose.Types.ObjectId(),
       order: mockOrder._id,
-      waybillNumber: "REV-DELHIVERY-9988",
+      direction: "reverse",
+      waybillNumber: "REV-SR-9988",
       paymentMode: "Pickup",
-      status: "Manifested",
+      status: "AWB Assigned",
       save: async function () { return this; },
     };
 
-    Shipment.findOne = async () => mockShipment;
+    Shipment.findOne = () => ({ sort: async () => mockShipment });
     Order.findById = async () => mockOrder;
 
     const { req, res } = createMockReqRes({
       body: {
-        waybill: "REV-DELHIVERY-9988",
-        status: "Picked Up",
+        awb: "REV-SR-9988",
+        current_status: "Picked Up",
+        current_status_id: 42,
       },
     });
 
@@ -410,9 +432,9 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   });
 
   // -------------------------------------------------------------
-  // RET-05: Delhivery Webhook receives 'Returned' event (Delivered to warehouse)
+  // RET-05: Shiprocket Webhook receives 'Delivered' event (Delivered to warehouse)
   // -------------------------------------------------------------
-  test("RET-05: Delhivery Webhook receives Returned event -> Shipment and Order returnStatus update to Returned", async () => {
+  test("RET-05: Shiprocket Webhook receives Returned/Delivered event -> Shipment and Order returnStatus update to Returned", async () => {
     const mockOrder = {
       _id: new mongoose.Types.ObjectId(),
       orderNumber: "NC-TEST-008",
@@ -426,26 +448,28 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     const mockShipment = {
       _id: new mongoose.Types.ObjectId(),
       order: mockOrder._id,
-      waybillNumber: "REV-DELHIVERY-9988",
+      direction: "reverse",
+      waybillNumber: "REV-SR-9988",
       paymentMode: "Pickup",
       status: "Picked Up",
       save: async function () { return this; },
     };
 
-    Shipment.findOne = async () => mockShipment;
+    Shipment.findOne = () => ({ sort: async () => mockShipment });
     Order.findById = async () => mockOrder;
 
     const { req, res } = createMockReqRes({
       body: {
-        waybill: "REV-DELHIVERY-9988",
-        status: "Returned",
+        awb: "REV-SR-9988",
+        current_status: "Delivered",
+        current_status_id: 7,
       },
     });
 
     await shippingController.trackingWebhook(req, res);
 
     assert.strictEqual(res.getStatusCode(), 200);
-    assert.strictEqual(mockShipment.status, "Returned");
+    assert.strictEqual(mockShipment.status, "Delivered");
     assert.strictEqual(mockOrder.returnStatus, "Returned");
   });
 

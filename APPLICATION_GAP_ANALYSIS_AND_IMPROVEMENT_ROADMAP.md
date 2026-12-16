@@ -24,7 +24,7 @@ This document provides a complete audit of the entire codebase, identifying:
 | Subsystem | Completed | Remaining / Paused | Missing | Overall Health |
 |---|---|---|---|---|
 | **Multi-Seller Marketplace** | Tenant isolation, sub-order splits, commission calculation (10% + 18% GST + 1% TCS), 7-day cooling-off lifecycle, NEFT CSV export. | Automated RazorpayX / Cashfree Payout API integration. | Seller self-serve onboarding wizard, dynamic tax-deducted at source (TDS §194-O) tracking. | 🟢 85% Ready |
-| **Logistics & Delhivery** | Smart order manifestation, packing slip label proxy, pickup request endpoints, customer return/exchange modals. | Live production Delhivery API tokens (currently in sandbox/fallback mode). | Multi-courier aggregation (Shiprocket / Bluedart fallback), automated RTO (Return to Origin) tracking. | 🟡 80% Ready |
+| **Logistics & Shiprocket** | Multi-courier order manifestation, label/invoice/manifest PDFs, pickup scheduling, reverse returns, customer tracking timeline. | Live production Shiprocket API User credentials (currently in offline/fallback mode when `SHIPROCKET_ENABLED=false`). | Automated RTO (Return to Origin) reconciliation & NDR re-attempt workflows. | 🟢 90% Ready |
 | **Payments & Refunds** | Razorpay Order API, HMAC-SHA256 webhook validation, COD handling, atomic inventory reservation. | Automated partial refund ledgers for mixed-item returns. | Instant UPI deep-linking, automated webhook replay DLQ (Dead Letter Queue). | 🟢 90% Ready |
 | **Tax & Invoicing** | Commission GST & TCS calculation in database models. | None. | **GST Tax Invoice PDF Generation** (B2C & B2B with HSN breakdown, CGST/SGST/IGST, financial year serials). | 🔴 20% Ready |
 | **Search & Catalog** | Multi-attribute filtering, category/brand slug resolution, active status filtering. | Text index search optimization. | **MongoDB Full-Text `$text` search index**, typo tolerance, Lucene Atlas Search, synonym mapping. | 🟡 65% Ready |
@@ -37,14 +37,16 @@ This document provides a complete audit of the entire codebase, identifying:
 
 ## 3. What is Remaining / Paused / In-Progress
 
-### 3.1. Delhivery Production Logistics Token Activation
-- **Current State**: The backend (`delhiveryService.js` and `shippingController.js`) features complete orchestration: smart payload generation from DB orders, waybill tracking, shipping label proxying (`GET /api/shipping/label/:waybill`), and pickup dispatch.
-- **The Gap**: Integration is currently operating in sandbox or awaiting production environment keys:
-  - `DELHIVERY_API_TOKEN`
-  - `DELHIVERY_PICKUP_LOCATION`
-  - `DELHIVERY_CLIENT_NAME`
-- **Impact**: Orders fall back to manual courier tracking until credentials are provided in `.env`.
-- **Action Required**: Add validated production tokens to deployment secret stores (Render/Vercel) and test live AWB generation with a test shipment.
+### 3.1. Shiprocket Production Logistics Activation
+- **Current State**: The backend (`shiprocketService.js` and `shippingController.js`) features complete orchestration: smart payload generation from DB orders, courier serviceability & rate comparison, Adhoc manifestation, AWB assignment with partial-manifest retry, label/invoice/manifest PDFs, pickup dispatch, and `x-api-key` tracking webhooks.
+- **The Gap**: Integration requires production API User credentials in `.env`:
+  - `SHIPROCKET_ENABLED=true`
+  - `SHIPROCKET_EMAIL`
+  - `SHIPROCKET_PASSWORD`
+  - `SHIPROCKET_PICKUP_LOCATION`
+  - `SHIPROCKET_WEBHOOK_SECRET`
+- **Impact**: Orders fall back to simulated/manual courier tracking until credentials are provided in `.env`.
+- **Action Required**: Add validated API User credentials to deployment secret stores (Render/Vercel) and test live AWB generation with a test shipment.
 
 ### 3.2. Background Settlement Scheduler in Serverless Environments
 - **Current State**: `settlementCron.js` initializes an in-memory `setInterval(..., 3600000)` inside `server.js` to automatically promote payouts from `cooling_off` (7 days) to `eligible`.
@@ -131,7 +133,7 @@ This document provides a complete audit of the entire codebase, identifying:
 - **Problem**: LyZov currently only sends transactional emails via Nodemailer. In Indian e-commerce, customer email open rates average 12–18%, whereas WhatsApp open rates exceed 85%.
 - **The Gap**: Customers do not receive instant SMS/WhatsApp alerts for:
   - Order confirmed & payment received
-  - Dispatch notification with Delhivery tracking link
+  - Dispatch notification with Shiprocket tracking link
   - Out-for-delivery alert (critical for reducing COD Return-to-Origin rates)
   - Delivery verification OTP
 - **Solution**: Integrate **Fast2SMS / Gupshup / Twilio / Meta Cloud API** for WhatsApp Business template messaging.

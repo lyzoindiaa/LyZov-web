@@ -326,37 +326,31 @@ const CheckoutPage = () => {
   };
 
   const handleVerifyPincode = async () => {
-    if (!pincodeCheck || pincodeCheck.length < 6) {
+    const cleanPin = pincodeCheck.trim();
+    if (!cleanPin || !/^[1-9][0-9]{5}$/.test(cleanPin)) {
       toast.error("Please enter a valid 6-digit pincode");
       return;
     }
     setPincodeStatus({ loading: true, valid: null, message: "" });
     try {
-      /*
-      // Delhivery API pincode check paused
-      const res = await checkPincode(pincodeCheck);
-      if (res.data?.data?.delivery_codes?.length > 0) {
-        const info = res.data.data.delivery_codes[0].postal_code;
-        if (info.is_odd === "Y") {
-          setPincodeStatus({ loading: false, valid: true, message: "Delivery available!" });
-          toast.success("Delivery available to this pincode!");
-        } else {
-          setPincodeStatus({ loading: false, valid: false, message: "Pincode is unserviceable." });
-          toast.error("Pincode is currently unserviceable.");
-        }
-      } else {
-        setPincodeStatus({ loading: false, valid: false, message: "Invalid pincode." });
-      }
-      */
-      const isValid = /^[1-9][0-9]{5}$/.test(pincodeCheck.trim());
-      if (isValid) {
-        setPincodeStatus({ loading: false, valid: true, message: "Standard delivery available (7-10 business days)" });
+      const res = await checkPincode(cleanPin);
+      const info = res?.data;
+      if (info?.serviceable) {
+        setPincodeStatus({
+          loading: false,
+          valid: true,
+          message: info.message || "Delivery available to this pincode!",
+        });
         toast.success("Delivery available to this pincode!");
       } else {
-        setPincodeStatus({ loading: false, valid: false, message: "Invalid 6-digit postal code." });
-        toast.error("Please enter a valid 6-digit postal code.");
+        setPincodeStatus({
+          loading: false,
+          valid: false,
+          message: info?.message || "Pincode is currently unserviceable.",
+        });
+        toast.error(info?.message || "Pincode is currently unserviceable.");
       }
-    } catch (err) {
+    } catch {
       setPincodeStatus({ loading: false, valid: false, message: "Error verifying pincode." });
       toast.error("Could not verify pincode serviceability.");
     }
@@ -453,14 +447,14 @@ const CheckoutPage = () => {
         <div>
           {step === "address" ? (
             <div className="card-surface p-4 sm:p-8">
-              {/* PINCODE CHECK — commented out for now, re-enable when Delhivery API is ready
+              {/* Shiprocket Delivery Serviceability Check */}
               <div style={{ marginBottom: "2rem", paddingBottom: "1.5rem", borderBottom: "1px solid var(--border)" }}>
                 <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: "0.75rem", color: "var(--ink)" }}>Check Delivery Serviceability</h3>
                 <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <Input 
-                    placeholder="Enter 6-digit Pincode" 
-                    value={pincodeCheck} 
-                    onChange={(e) => setPincodeCheck(e.target.value)} 
+                  <Input
+                    placeholder="Enter 6-digit Pincode"
+                    value={pincodeCheck}
+                    onChange={(e) => setPincodeCheck(e.target.value.replace(/\D/g, ""))}
                     maxLength={6}
                     style={{ flex: 1 }}
                   />
@@ -474,7 +468,6 @@ const CheckoutPage = () => {
                   </p>
                 )}
               </div>
-              */}
 
 
               <h2 style={{ fontSize: "1.125rem", fontWeight: 800, color: "var(--ink)", marginBottom: "1.25rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
