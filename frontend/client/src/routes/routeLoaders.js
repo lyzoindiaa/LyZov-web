@@ -157,6 +157,7 @@ const pathLoaderMap = [
   ["/seller/settings", ["SellerSettingsPage"]],
   ["/seller", ["AdminLayout", "AdminAnalyticsPage"]],
   ["/admin/reports", ["AdminReportsPage"]],
+  ["/admin/orders", ["AdminOrdersPage", "AdminOrderDetailsPage"]],
   ["/admin/categories/add", ["AdminCategoryAddPage"]],
   ["/admin/categories", ["AdminCategoriesPage", "AdminCategoryAddPage", "AdminCategoryEditPage"]],
   ["/admin/brands", ["AdminBrandsPage"]],

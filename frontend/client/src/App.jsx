@@ -282,6 +282,8 @@ function App() {
           >
             <Route index element={<AdminDashboardPage />} />
             <Route path="reports" element={<AdminReportsPage />} />
+            <Route path="orders" element={<AdminOrdersPage />} />
+            <Route path="orders/:orderId" element={<AdminOrderDetailsPage />} />
             {/* [SINGLE-SELLER MODE] <Route path="sellers" element={<AdminSellersPage />} /> */}
             {/* [SINGLE-SELLER MODE] <Route path="sellers/:id" element={<AdminSellerDetailsPage />} /> */}
             {/* [SINGLE-SELLER MODE] <Route path="moderation" element={<AdminProductModerationPage />} /> */}

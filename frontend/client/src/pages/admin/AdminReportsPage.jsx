@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   FileSpreadsheet,
@@ -84,6 +84,8 @@ const CURRENCY_KEYS = new Set([
 ]);
 
 const AdminReportsPage = () => {
+  const { pathname } = useLocation();
+  const ordersBasePath = pathname.startsWith("/admin") ? "/admin/orders" : "/seller/orders";
   const [activeTab, setActiveTab] = useState("sales");
   const [preset, setPreset] = useState("30d");
   const [fromDate, setFromDate] = useState("");
@@ -515,7 +517,7 @@ const AdminReportsPage = () => {
                         return (
                           <td key={col.key} className="px-4 py-3 whitespace-nowrap font-mono font-bold">
                             <Link
-                              to={`/seller/orders/${row.orderId}`}
+                              to={`${ordersBasePath}/${row.orderId}`}
                               className="text-[var(--accent)] hover:underline"
                             >
                               {val}

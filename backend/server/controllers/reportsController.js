@@ -315,9 +315,10 @@ async function buildCancellationsReport(params) {
   const allOrders = await loadScopedOrders(params);
   // Compute RTO rate against all orders in the period (ignoring orderStatus filter so
   // filtering by e.g. "cancelled" doesn't artificially inflate rtoRatePercent).
-  const totalOrdersInPeriod = params.orderStatus
-    ? (await loadScopedOrders({ ...params, orderStatus: "" })).length
-    : allOrders.length;
+  const totalOrdersInPeriod =
+    params.orderStatus && params.orderStatus !== "all"
+      ? (await loadScopedOrders({ ...params, orderStatus: "" })).length
+      : allOrders.length;
 
   let preShipCancelledCount = 0;
   let preShipCancelledValue = 0;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   ArrowLeft, ExternalLink, Truck, RefreshCw, AlertCircle,
@@ -41,6 +41,8 @@ function getAvailableStatuses(currentStatus) {
 const AdminOrderDetailsPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const ordersBasePath = pathname.startsWith("/admin") ? "/admin/orders" : "/seller/orders";
   const [order, setOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isApprovingReturn, setIsApprovingReturn] = useState(false);
@@ -193,7 +195,7 @@ const AdminOrderDetailsPage = () => {
     } catch (err) {
       if (!silent) {
         toast.error(err.response?.data?.message || "Could not load order");
-        navigate("/seller/orders");
+        navigate(ordersBasePath);
       }
     } finally {
       if (!silent) setIsLoading(false);
@@ -835,7 +837,7 @@ const AdminOrderDetailsPage = () => {
           <div>
             <button
               type="button"
-              onClick={() => navigate("/seller/orders")}
+              onClick={() => navigate(ordersBasePath)}
               className="mb-3 inline-flex items-center gap-2 text-sm text-stone hover:text-[var(--accent)]"
             >
               <ArrowLeft size={15} /> Back to Orders

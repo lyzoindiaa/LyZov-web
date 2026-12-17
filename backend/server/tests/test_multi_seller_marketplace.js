@@ -479,24 +479,22 @@ describe("Multi-Seller Marketplace Architecture & Isolation Test Suite", () => {
       assert.ok(subOrderA, "SubOrder for Seller A must exist");
       assert.strictEqual(subOrderA.subOrderNumber, "NC-TEST-MULTI-001-S01");
       assert.strictEqual(subOrderA.itemsPrice, 2000);
-      assert.strictEqual(subOrderA.commissionRate, 10);
-      assert.strictEqual(subOrderA.commissionAmount, 200, "10% commission on 2000 itemsPrice is 200");
-      assert.strictEqual(subOrderA.sellerEarnings, 1880, "sellerTotal(2080) - commission(200) = 1880");
+      // [SINGLE-SELLER MODE] 0% commission, 100% of sellerTotal (2080) goes to seller
+      assert.strictEqual(subOrderA.commissionRate, 0);
+      assert.strictEqual(subOrderA.commissionAmount, 0);
+      assert.strictEqual(subOrderA.sellerEarnings, 2080);
 
       const subOrderB = createdSubOrders.find((so) => so.seller.toString() === sellerBId.toString());
       assert.ok(subOrderB, "SubOrder for Seller B must exist");
       assert.strictEqual(subOrderB.subOrderNumber, "NC-TEST-MULTI-001-S02");
       assert.strictEqual(subOrderB.itemsPrice, 500);
-      assert.strictEqual(subOrderB.commissionRate, 12);
-      assert.strictEqual(subOrderB.commissionAmount, 60, "12% commission on 500 itemsPrice is 60");
-      assert.strictEqual(subOrderB.sellerEarnings, 460, "sellerTotal(520) - commission(60) = 460");
+      // [SINGLE-SELLER MODE] 0% commission, 100% of sellerTotal (520) goes to seller
+      assert.strictEqual(subOrderB.commissionRate, 0);
+      assert.strictEqual(subOrderB.commissionAmount, 0);
+      assert.strictEqual(subOrderB.sellerEarnings, 520);
 
-      // Assertions on Payouts
-      assert.strictEqual(createdPayouts.length, 2, "Must spawn exactly 2 payout ledger records");
-      const payoutA = createdPayouts.find((p) => p.seller.toString() === sellerAId.toString());
-      assert.strictEqual(payoutA.netAmount, 1880);
-      assert.strictEqual(payoutA.status, "pending");
-      assert.strictEqual(payoutA.bankDetailsSnapshot.bankName, "HDFC Bank");
+      // [SINGLE-SELLER MODE] Payout ledger creation is disabled while single-seller mode is active
+      assert.strictEqual(createdPayouts.length, 0, "Payout ledger records are disabled in single-seller mode");
     } finally {
       SubOrder.create = originalSubOrderCreate;
       Payout.create = originalPayoutCreate;

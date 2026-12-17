@@ -204,7 +204,7 @@ const AdminAnalyticsPage = () => {
             stats.recentOrders.map((order) => (
               <Link
                 key={order._id}
-                to={ordersBasePath}
+                to={`${ordersBasePath}/${order._id}`}
                 className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm rounded-lg px-2 -mx-2 transition-colors hover:bg-[var(--bg-subtle)]"
               >
                 <div className="flex min-w-0 items-center gap-3">
