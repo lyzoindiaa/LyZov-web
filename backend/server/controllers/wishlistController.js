@@ -13,7 +13,7 @@ const getOrCreateWishlist = async (userId) => {
 const getWishlist = asyncHandler(async (req, res) => {
   const wishlist = await Wishlist.findOne({ user: req.user._id }).populate(
     "products",
-    "title slug price discountPrice images ratingsAverage stock"
+    "title slug price discountPrice images ratingsAverage ratingsCount stock"
   );
   return sendSuccess(res, 200, "Wishlist fetched successfully", wishlist || { products: [] });
 });

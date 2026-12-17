@@ -39,8 +39,8 @@ const DealRailCard = ({ prod, formattedTimer }) => {
     prod.discountPrice > 0 && prod.price > 0
       ? Math.round(((prod.price - prod.discountPrice) / prod.price) * 100)
       : 0;
-  const rating = Number(prod.ratingsAverage || prod.rating || 4.5).toFixed(1);
-  const reviews = prod.ratingsQuantity || prod.reviewCount || 0;
+  const rating = Number(prod.ratingsAverage ?? prod.rating ?? 0);
+  const reviews = Number(prod.ratingsCount ?? prod.ratingsQuantity ?? prod.reviewCount ?? 0);
 
   return (
     <Link
@@ -99,9 +99,17 @@ const DealRailCard = ({ prod, formattedTimer }) => {
           )}
         </div>
         <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
-          <span className="text-amber-500">★</span>
-          <span className="font-semibold text-slate-700 dark:text-slate-300">{rating}</span>
-          {reviews > 0 && <span>({reviews})</span>}
+          {rating > 0 ? (
+            <>
+              <span className="text-amber-500">★</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {rating.toFixed(1)}
+              </span>
+              {reviews > 0 && <span>({reviews})</span>}
+            </>
+          ) : (
+            <span className="text-slate-400 dark:text-slate-500">No reviews yet</span>
+          )}
         </div>
       </div>
     </Link>
