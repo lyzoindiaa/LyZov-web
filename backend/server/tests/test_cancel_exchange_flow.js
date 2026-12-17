@@ -22,6 +22,7 @@ const PaymentEvent = require("../models/PaymentEvent");
 const paymentController = require("../controllers/paymentController");
 const shiprocketService = require("../services/shiprocketService");
 const razorpayConfig = require("../config/razorpay");
+const { orderCancelledTemplate } = require("../utils/emailTemplates");
 
 // Helper to mock express req, res & next
 function createMockReqRes({ user, params = {}, body = {}, query = {}, headers = {} } = {}) {
@@ -80,6 +81,7 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   let originalShiprocketCancelAwbs;
   let originalShiprocketCancelOrders;
   let originalShiprocketCreateReturn;
+  let originalShiprocketTrackByAwb;
   let originalSubOrderFind;
   let originalSubOrderFindOne;
   let originalSubOrderCreate;
@@ -120,6 +122,7 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     originalShiprocketCancelAwbs = shiprocketService.cancelShipmentAwbs;
     originalShiprocketCancelOrders = shiprocketService.cancelOrders;
     originalShiprocketCreateReturn = shiprocketService.createReturnOrder;
+    originalShiprocketTrackByAwb = shiprocketService.trackByAwb;
     originalSubOrderFind = SubOrder.find;
     originalSubOrderFindOne = SubOrder.findOne;
     originalSubOrderCreate = SubOrder.create;
@@ -146,6 +149,7 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     Payout.findByIdAndUpdate = async () => ({});
     Coupon.findOneAndUpdate = async () => ({});
     PaymentEvent.create = async () => ({});
+    shiprocketService.trackByAwb = async () => null;
 
     Order.findOneAndUpdate = async (query, update) => {
       const order = await Order.findById(query._id);
@@ -153,7 +157,14 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
       if (query.cancellationClaimedAt === null) {
         if (order.cancellationClaimedAt) return null;
         if (query.orderStatus?.$in && !query.orderStatus.$in.includes(order.orderStatus)) return null;
-        order.cancellationClaimedAt = new Date();
+        if (query.returnStatus?.$in && !query.returnStatus.$in.includes(order.returnStatus)) return null;
+        order.cancellationClaimedAt = update?.$set?.cancellationClaimedAt || new Date();
+        return order;
+      }
+      if (query.returnStatus?.$in) {
+        if (!query.returnStatus.$in.includes(order.returnStatus)) return null;
+        if (query.isExchange && !order.isExchange) return null;
+        if (update?.$set) Object.assign(order, update.$set);
         return order;
       }
       return order;
@@ -181,6 +192,7 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     shiprocketService.cancelShipmentAwbs = originalShiprocketCancelAwbs;
     shiprocketService.cancelOrders = originalShiprocketCancelOrders;
     shiprocketService.createReturnOrder = originalShiprocketCreateReturn;
+    shiprocketService.trackByAwb = originalShiprocketTrackByAwb;
     SubOrder.find = originalSubOrderFind;
     SubOrder.findOne = originalSubOrderFindOne;
     SubOrder.create = originalSubOrderCreate;
@@ -1199,5 +1211,276 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
       () => orderController.saveOrderShipment(shipReq, shipRes, shipNext),
       /Cannot assign shipment tracking/i
     );
+  });
+
+  // -------------------------------------------------------------
+  // CAN-06: Live Shiprocket pickup check blocks late-webhook cancel & Refund-first protects Shiprocket AWB on Razorpay failure
+  // -------------------------------------------------------------
+  test("CAN-06: Live Shiprocket Picked Up scan blocks cancel without refunding; Razorpay failure leaves Shiprocket AWB intact", async () => {
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_can06";
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_can06";
+
+    const rzpClient = razorpayConfig.getRazorpay();
+    const originalRzpRefund = rzpClient.payments.refund;
+
+    let refundAttempts = 0;
+    let shiprocketCancelCalls = 0;
+    shiprocketService.cancelShipmentAwbs = async () => { shiprocketCancelCalls += 1; };
+    shiprocketService.cancelOrders = async () => { shiprocketCancelCalls += 1; };
+
+    try {
+      // 1. Courier already scanned Picked Up in Shiprocket (webhook delayed) -> cancel blocked, order synced to shipped, 0 refunds
+      rzpClient.payments.refund = async () => {
+        refundAttempts += 1;
+        return { id: "rfnd_should_not_run", status: "processed" };
+      };
+      shiprocketService.trackByAwb = async () => ({
+        tracking_data: {
+          shipment_status: 6,
+          shipment_status_label: "Picked Up",
+          shipment_track: [{ current_status: "Picked Up", current_status_id: 6 }],
+        },
+      });
+
+      const pickedUpOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-CAN06-PICKED",
+        user: userId,
+        orderStatus: "processing",
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        isPaid: true,
+        totalPrice: 1899,
+        payment: { razorpayPaymentId: "pay_can06_1", amount: 189900, refunds: [] },
+        items: [{ product: productId, name: "Denim Jacket", quantity: 1, price: 1899 }],
+        statusHistory: [],
+        cancellationClaimedAt: null,
+        save: async function () { return this; },
+      };
+      const activeShipment = {
+        _id: new mongoose.Types.ObjectId(),
+        order: pickedUpOrder._id,
+        waybillNumber: "SR-PICKED-06",
+        shiprocketOrderId: 60601,
+        status: "Pickup Scheduled",
+        save: async function () { return this; },
+      };
+      Order.findById = async () => pickedUpOrder;
+      Shipment.findOne = async () => activeShipment;
+
+      {
+        const { req, res, next } = createMockReqRes({
+          user: customerUser,
+          params: { id: pickedUpOrder._id.toString() },
+          body: { reason: "Cancel after pickup" },
+        });
+        await assert.rejects(
+          () => orderController.cancelOrder(req, res, next),
+          /already been picked up/i
+        );
+        assert.strictEqual(refundAttempts, 0, "Must NOT refund when courier already picked up parcel");
+        assert.strictEqual(shiprocketCancelCalls, 0, "Must NOT call Shiprocket cancel after pickup");
+        assert.strictEqual(pickedUpOrder.orderStatus, "shipped", "Order status must sync to shipped");
+        assert.strictEqual(pickedUpOrder.cancellationClaimedAt, null, "Cancel lock must be released");
+      }
+
+      // 2. Pre-pickup order where Razorpay refund fails -> Shiprocket AWB must NOT be cancelled
+      shiprocketService.trackByAwb = async () => ({
+        tracking_data: {
+          shipment_status: 3,
+          shipment_status_label: "Pickup Scheduled",
+          shipment_track: [{ current_status: "Pickup Scheduled", current_status_id: 3 }],
+        },
+      });
+      rzpClient.payments.refund = async () => {
+        throw new Error("Razorpay gateway unavailable");
+      };
+
+      const failingRefundOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-CAN06-RZPFAIL",
+        user: userId,
+        orderStatus: "processing",
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        isPaid: true,
+        totalPrice: 1200,
+        payment: { razorpayPaymentId: "pay_can06_2", amount: 120000, refunds: [] },
+        items: [{ product: productId, name: "Shirt", quantity: 1, price: 1200 }],
+        statusHistory: [],
+        cancellationClaimedAt: null,
+        save: async function () { return this; },
+      };
+      const intactShipment = {
+        _id: new mongoose.Types.ObjectId(),
+        order: failingRefundOrder._id,
+        waybillNumber: "SR-INTACT-06",
+        shiprocketOrderId: 60602,
+        status: "Pickup Scheduled",
+        save: async function () { return this; },
+      };
+      Order.findById = async () => failingRefundOrder;
+      Shipment.findOne = async () => intactShipment;
+
+      {
+        const { req, res, next } = createMockReqRes({
+          user: customerUser,
+          params: { id: failingRefundOrder._id.toString() },
+          body: { reason: "Changed mind" },
+        });
+        await assert.rejects(
+          () => orderController.cancelOrder(req, res, next),
+          /Refund failed/i
+        );
+        assert.strictEqual(shiprocketCancelCalls, 0, "Shiprocket AWB must remain intact if Razorpay refund fails");
+        assert.strictEqual(intactShipment.status, "Pickup Scheduled");
+        assert.strictEqual(failingRefundOrder.cancellationClaimedAt, null);
+      }
+    } finally {
+      rzpClient.payments.refund = originalRzpRefund;
+    }
+  });
+
+  // -------------------------------------------------------------
+  // SEC-01 & RACE-01: Atomic double-click locks, seller IDOR guards, manual COD delivery paid capture, and HTML-safe cancel email
+  // -------------------------------------------------------------
+  test("SEC-01 & RACE-01: Return/exchange atomic locks prevent double-processing, seller IDOR returns 403, manual COD delivery captures payment, and cancel email escapes HTML", async () => {
+    const ownerSellerId = new mongoose.Types.ObjectId();
+    const attackerSellerId = new mongoose.Types.ObjectId();
+    const attackerSeller = { _id: attackerSellerId, role: "seller" };
+
+    // 1. Seller B attempts rejectReturn / completeReturnRefund / processExchange / saveOrderShipment on Seller A's order -> 403 Forbidden
+    const sellerAOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-IDOR-01",
+      user: userId,
+      orderStatus: "delivered",
+      returnStatus: "Requested",
+      isExchange: false,
+      items: [{ product: productId, name: "Kurta", price: 1500, quantity: 1, seller: ownerSellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    Order.findById = async () => sellerAOrder;
+    SubOrder.findOne = async () => null;
+
+    for (const [fn, body] of [
+      [orderController.rejectReturn, { reason: "Unauthorized" }],
+      [orderController.approveReturn, {}],
+      [orderController.saveOrderShipment, { trackingNumber: "EVIL-AWB" }],
+    ]) {
+      const { req, res, next } = createMockReqRes({
+        user: attackerSeller,
+        params: { id: sellerAOrder._id.toString() },
+        body,
+      });
+      await assert.rejects(() => fn(req, res, next), /permission/i);
+    }
+
+    // 2. Double-click atomic lock on processExchange -> second call fails cleanly
+    const exchangeOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-RACE-EXC",
+      user: userId,
+      orderStatus: "delivered",
+      returnStatus: "Returned",
+      isExchange: true,
+      shippingAddress: {
+        fullName: "Neha",
+        addressLine1: "10 Main St",
+        city: "Pune",
+        state: "MH",
+        postalCode: "411001",
+        phone: "9876543210",
+        country: "India",
+      },
+      items: [{ product: productId, name: "Blazer - M", price: 2000, quantity: 1, seller: ownerSellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    Order.findById = async () => exchangeOrder;
+
+    {
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: exchangeOrder._id.toString() },
+        body: {},
+      });
+      await orderController.processExchange(req, res, next);
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(exchangeOrder.returnStatus, "Exchanged");
+    }
+    {
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: exchangeOrder._id.toString() },
+        body: {},
+      });
+      await assert.rejects(
+        () => orderController.processExchange(req, res, next),
+        /Return must be approved|already been processed/i
+      );
+    }
+
+    // 3. Manual Admin COD delivery marks isPaid=true and paymentStatus="captured"
+    const codDeliveredOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-COD-MAN-DLV",
+      user: userId,
+      orderStatus: "shipped",
+      paymentMethod: "cod",
+      paymentStatus: "cod_pending",
+      isPaid: false,
+      isDelivered: false,
+      items: [{ product: productId, name: "Belt", price: 699, quantity: 1 }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    Order.findById = async () => codDeliveredOrder;
+    {
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: codDeliveredOrder._id.toString() },
+        body: { status: "delivered" },
+      });
+      await orderController.updateOrderStatus(req, res, next);
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(codDeliveredOrder.isDelivered, true);
+      assert.strictEqual(codDeliveredOrder.isPaid, true);
+      assert.strictEqual(codDeliveredOrder.paymentStatus, "captured");
+    }
+
+    // 4. orderCancelledTemplate escapes HTML, includes Refund ID, and omits ₹0 refund text on zero-price orders
+    const refundedMail = orderCancelledTemplate({
+      order: {
+        orderNumber: "NC-MAIL-01",
+        totalPrice: 1500,
+        orderStatus: "refunded",
+        paymentStatus: "refunded",
+        isPaid: true,
+        payment: { refunds: [{ refundId: "rfnd_safe_123", amount: 150000 }] },
+      },
+      user: { name: "<b>Arjun</b>" },
+      reason: "<script>alert(1)</script>",
+    });
+    assert.ok(!refundedMail.html.includes("<script>"), "Cancel email must HTML-escape reason");
+    assert.ok(refundedMail.html.includes("&lt;script&gt;"));
+    assert.ok(refundedMail.html.includes("rfnd_safe_123"), "Cancel email must include Razorpay Refund ID");
+
+    const zeroReplacementMail = orderCancelledTemplate({
+      order: {
+        orderNumber: "NC-EXC-ZERO",
+        totalPrice: 0,
+        orderStatus: "cancelled",
+        paymentStatus: "captured",
+        isPaid: true,
+      },
+      user: { name: "Arjun" },
+      reason: "Cancelled",
+    });
+    assert.ok(!zeroReplacementMail.html.includes("full refund"), "Zero-price exchange cancel must not claim a refund");
   });
 });

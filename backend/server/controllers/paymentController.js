@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const asyncHandler = require("../utils/asyncHandler");
 const ApiError = require("../utils/ApiError");
 const { sendSuccess } = require("../utils/apiResponse");
@@ -266,11 +267,22 @@ const handleRazorpayWebhook = asyncHandler(async (req, res) => {
             if (!alreadyClaimed) {
               order.cancellationClaimedAt = new Date();
               if (wasPreShip) {
-                const shipment = await Shipment.findOne({
-                  order: order._id,
-                  status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
-                });
-                if (shipment) {
+                let activeShipments = [];
+                if (mongoose.connection?.readyState === 1 && typeof Shipment.find === "function") {
+                  activeShipments =
+                    (await Shipment.find({
+                      order: order._id,
+                      direction: { $ne: "reverse" },
+                      status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+                    })) || [];
+                } else {
+                  const single = await Shipment.findOne({
+                    order: order._id,
+                    status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+                  });
+                  if (single) activeShipments = [single];
+                }
+                for (const shipment of activeShipments) {
                   if (shiprocketService.isEnabled()) {
                     if (shipment.waybillNumber) {
                       await shiprocketService.cancelShipmentAwbs([shipment.waybillNumber]).catch(() => {});

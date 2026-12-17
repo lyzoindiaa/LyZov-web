@@ -30,7 +30,10 @@ const shiprocketService = require("../services/shiprocketService");
 const {
   resolveSellerLogisticsProfile,
   autoFulfillPlacedOrder,
+  normalizeShiprocketStatus,
 } = require("../controllers/shippingController");
+
+const PICKED_UP_SHIPMENT_STATUSES = ["Picked Up", "In Transit", "Out for Delivery", "Delivered"];
 
 const PRODUCT_SHIPPING_FIELDS =
   "title slug images sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight seller";
@@ -308,7 +311,32 @@ const getOrderById = asyncHandler(async (req, res) => {
 });
 
 /**
- * Unified, race-safe pre-shipment cancellation + Shiprocket AWB/Order cancel + Razorpay refund + stock/coupon/payout reversal.
+ * Enforces strict tenant ownership whenever a seller attempts to manage or ship an order.
+ */
+const assertSellerOwnsOrder = async (order, reqUser) => {
+  if (!order || !reqUser || reqUser.role !== "seller") return;
+  const userIdStr = String(reqUser._id || "");
+  const orderOwnerStr = String(order.user?._id || order.user || "");
+  if (userIdStr && orderOwnerStr && userIdStr === orderOwnerStr) return;
+
+  const itemsWithSeller = Array.isArray(order.items) ? order.items.filter((it) => it.seller) : [];
+  const ownsDirectItem = itemsWithSeller.some(
+    (it) => String(it.seller?._id || it.seller) === userIdStr
+  );
+  if (ownsDirectItem) return;
+
+  const sub = await Promise.resolve(
+    SubOrder.findOne({ parentOrder: order._id, seller: reqUser._id })
+  ).catch(() => null);
+  if (sub) return;
+
+  if (itemsWithSeller.length > 0 || mongoose.connection?.readyState === 1) {
+    throw ApiError.forbidden("You do not have permission to manage this order");
+  }
+};
+
+/**
+ * Unified, race-safe pre-shipment cancellation + live pickup check + Razorpay refund + Shiprocket cancel + stock/coupon/payout reversal.
  */
 const executeOrderCancellation = async ({
   rawId,
@@ -331,24 +359,9 @@ const executeOrderCancellation = async ({
     throw ApiError.forbidden("You do not have access to this order");
   }
 
-  // Tenant check when a seller initiates cancellation
+  // Strict tenant check when a seller initiates cancellation
   if (isSeller && !isOwner) {
-    const itemsWithSeller = Array.isArray(initialOrder.items)
-      ? initialOrder.items.filter((it) => it.seller)
-      : [];
-    const ownsDirectItem = itemsWithSeller.some(
-      (it) => String(it.seller?._id || it.seller) === userIdStr
-    );
-    let ownsSubOrder = false;
-    if (!ownsDirectItem) {
-      const sub = await Promise.resolve(
-        SubOrder.findOne({ parentOrder: initialOrder._id, seller: reqUser._id })
-      ).catch(() => null);
-      ownsSubOrder = Boolean(sub);
-    }
-    if (!ownsDirectItem && !ownsSubOrder && (itemsWithSeller.length > 0 || mongoose.connection?.readyState === 1)) {
-      throw ApiError.forbidden("You do not have permission to cancel this order");
-    }
+    await assertSellerOwnsOrder(initialOrder, reqUser);
   }
 
   // Atomically claim cancellation to prevent concurrent double-refund / double-stock-restore
@@ -373,7 +386,16 @@ const executeOrderCancellation = async ({
 
   const order = claimedOrder;
 
-  // Cancel ALL active forward Shiprocket shipments on this order
+  const releaseCancelClaim = async () => {
+    if (typeof Order.findByIdAndUpdate === "function") {
+      await Promise.resolve(
+        Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } })
+      ).catch(() => {});
+    }
+    order.cancellationClaimedAt = null;
+  };
+
+  // Fetch ALL active forward Shiprocket shipments on this order
   let activeShipments = [];
   if (mongoose.connection?.readyState === 1 && typeof Shipment.find === "function") {
     activeShipments =
@@ -390,16 +412,56 @@ const executeOrderCancellation = async ({
     if (singleShipment) activeShipments = [singleShipment];
   }
 
+  // Guard against late-webhook pickup race: verify courier has NOT already picked up the parcel before issuing refund
   for (const sh of activeShipments) {
-    await cancelShiprocketShipmentIfActive(sh, sourceLabel);
-  }
+    let liveStatus = sh.status;
+    if (
+      !PICKED_UP_SHIPMENT_STATUSES.includes(liveStatus) &&
+      shiprocketService.isEnabled() &&
+      sh.waybillNumber &&
+      typeof shiprocketService.trackByAwb === "function"
+    ) {
+      const liveTrack = await Promise.resolve(shiprocketService.trackByAwb(sh.waybillNumber)).catch(
+        () => null
+      );
+      const td = liveTrack?.tracking_data;
+      if (td) {
+        const trackInfo = td.shipment_track?.[0] || {};
+        const rawStatus = trackInfo.current_status || td.shipment_status_label || "";
+        const statusId = td.shipment_status ?? trackInfo.current_status_id ?? null;
+        liveStatus = normalizeShiprocketStatus(statusId, rawStatus, sh.status);
+      }
+    }
 
-  // Clear stale tracking fields so customer never sees "Your Order is on the Way!" after cancelling
-  order.trackingNumber = "";
-  order.trackingUrl = "";
-  order.shippingPlatform = "";
-  order.shippingPlatformLabel = "";
-  order.trackingAssignedAt = null;
+    if (PICKED_UP_SHIPMENT_STATUSES.includes(liveStatus)) {
+      if (sh.status !== liveStatus) {
+        sh.status = liveStatus;
+        await sh.save().catch(() => {});
+      }
+      order.cancellationClaimedAt = null;
+      if (liveStatus === "Delivered") {
+        order.orderStatus = "delivered";
+        order.isDelivered = true;
+        order.deliveredAt = order.deliveredAt || new Date();
+        if (order.paymentMethod === "cod" && !order.isPaid) {
+          order.isPaid = true;
+          order.paidAt = new Date();
+          order.paymentStatus = "captured";
+        }
+      } else {
+        order.orderStatus = "shipped";
+      }
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+      order.statusHistory.push({
+        status: order.orderStatus,
+        note: `Cancellation blocked — live Shiprocket scan confirmed courier status "${liveStatus}" (AWB: ${sh.waybillNumber || "N/A"}).`,
+      });
+      await order.save().catch(() => {});
+      throw ApiError.badRequest(
+        "Your parcel has already been picked up by the courier and can no longer be cancelled. You may refuse delivery at your doorstep or request a return after delivery."
+      );
+    }
+  }
 
   const defaultReason =
     isAdminAction || ((isAdmin || isSeller) && !isOwner)
@@ -409,7 +471,7 @@ const executeOrderCancellation = async ({
 
   if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
 
-  // Refund automatically if online payment was captured via Razorpay
+  // Issue Razorpay refund FIRST before cancelling Shiprocket AWB so a transient Razorpay failure never strands a dead AWB
   if (
     order.paymentMethod === "razorpay" &&
     order.isPaid &&
@@ -439,12 +501,7 @@ const executeOrderCancellation = async ({
         note: `Order cancelled & refund issued via Razorpay (${refund?.id || "processed"}): ${reason}`,
       });
     } catch (err) {
-      if (typeof Order.findByIdAndUpdate === "function") {
-        await Promise.resolve(
-          Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } })
-        ).catch(() => {});
-      }
-      order.cancellationClaimedAt = null;
+      await releaseCancelClaim();
       throw ApiError.internal("Refund failed: " + (err?.error?.description || err.message));
     }
   } else if (order.paymentMethod === "stripe" && order.isPaid) {
@@ -457,6 +514,18 @@ const executeOrderCancellation = async ({
     order.orderStatus = "cancelled";
     order.statusHistory.push({ status: "cancelled", note: reason });
   }
+
+  // Cancel ALL active forward Shiprocket shipments AFTER payment refund succeeds
+  for (const sh of activeShipments) {
+    await cancelShiprocketShipmentIfActive(sh, sourceLabel);
+  }
+
+  // Clear stale tracking fields so customer never sees "Your Order is on the Way!" after cancelling
+  order.trackingNumber = "";
+  order.trackingUrl = "";
+  order.shippingPlatform = "";
+  order.shippingPlatformLabel = "";
+  order.trackingAssignedAt = null;
 
   // Restore inventory AFTER refund succeeds
   await restoreStockForItems(order.items);
@@ -648,6 +717,7 @@ const approveReturn = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
   const order = await Order.findById(targetOrderId);
   if (!order) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(order, req.user);
 
   if (order.returnStatus !== "Requested") {
     throw ApiError.badRequest("No pending return request to approve for this order");
@@ -778,6 +848,7 @@ const rejectReturn = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
   const order = await Order.findById(targetOrderId);
   if (!order) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(order, req.user);
 
   if (order.returnStatus !== "Requested") {
     throw ApiError.badRequest("Only pending return requests can be rejected");
@@ -814,24 +885,40 @@ const rejectReturn = asyncHandler(async (req, res) => {
 // @access  Private/Seller/Admin
 const completeReturnRefund = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
-  const order = await Order.findById(targetOrderId);
-  if (!order) throw ApiError.notFound("Order not found");
+  const initialOrder = await Order.findById(targetOrderId);
+  if (!initialOrder) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(initialOrder, req.user);
 
-  if (order.isExchange) {
+  if (initialOrder.isExchange) {
     throw ApiError.badRequest("This is an exchange request. Use Process Exchange instead.");
   }
 
-  if (!["Approved", "Picked Up", "Returned"].includes(order.returnStatus)) {
+  if (!["Approved", "Picked Up", "Returned"].includes(initialOrder.returnStatus)) {
     throw ApiError.badRequest("Return must be approved, picked up, or returned to warehouse before issuing refund");
   }
 
   const refundReference = String(req.body?.refundReference || "").trim();
   const noteText = String(req.body?.note || "").trim();
 
-  if (order.paymentMethod === "cod" && !refundReference) {
+  if (initialOrder.paymentMethod === "cod" && !refundReference) {
     throw ApiError.badRequest(
       "Please enter the UPI or Bank UTR reference number before marking this COD return as refunded."
     );
+  }
+
+  // Atomically claim cancellationClaimedAt so double-clicks and concurrent Razorpay refund webhooks never double-refund or double-restore stock
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: initialOrder._id,
+      cancellationClaimedAt: null,
+      returnStatus: { $in: ["Approved", "Picked Up", "Returned"] },
+    },
+    { $set: { cancellationClaimedAt: new Date() } },
+    { new: true }
+  );
+
+  if (!order) {
+    throw ApiError.badRequest("Return refund is already completed or currently in progress");
   }
 
   if (
@@ -857,6 +944,12 @@ const completeReturnRefund = asyncHandler(async (req, res) => {
         method: "razorpay",
       });
     } catch (err) {
+      if (typeof Order.findByIdAndUpdate === "function") {
+        await Promise.resolve(
+          Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } })
+        ).catch(() => {});
+      }
+      order.cancellationClaimedAt = null;
       throw ApiError.internal("Razorpay return refund failed: " + (err?.error?.description || err.message));
     }
   } else if (order.paymentMethod === "cod") {
@@ -920,15 +1013,31 @@ const completeReturnRefund = asyncHandler(async (req, res) => {
 // @access  Private/Admin
 const processExchange = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
-  const order = await Order.findById(targetOrderId);
-  if (!order) throw ApiError.notFound("Order not found");
+  const initialOrder = await Order.findById(targetOrderId);
+  if (!initialOrder) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(initialOrder, req.user);
 
-  if (!order.isExchange) {
+  if (!initialOrder.isExchange) {
     throw ApiError.badRequest("This order was not requested as an exchange");
   }
 
-  if (!["Approved", "Picked Up", "Returned"].includes(order.returnStatus)) {
+  if (!["Approved", "Picked Up", "Returned"].includes(initialOrder.returnStatus)) {
     throw ApiError.badRequest("Return must be approved or picked up before processing exchange");
+  }
+
+  // Atomically claim exchange transition so double-clicks cannot spawn duplicate replacement orders/shipments
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: initialOrder._id,
+      isExchange: true,
+      returnStatus: { $in: ["Approved", "Picked Up", "Returned"] },
+    },
+    { $set: { returnStatus: "Exchanged" } },
+    { new: true }
+  );
+
+  if (!order) {
+    throw ApiError.badRequest("Exchange has already been processed or is in progress");
   }
 
   order.returnStatus = "Exchanged";
@@ -1205,6 +1314,9 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       subOrder.orderStatus = status;
       subOrder.statusHistory.push({ status, note: note || `Updated by seller` });
       if (status === "delivered") {
+        if (subOrder.paymentMethod === "cod") {
+          subOrder.paymentStatus = "captured";
+        }
         await handleSubOrderDelivery({ subOrder });
       } else if (["cancelled", "refunded"].includes(status)) {
         await handleSubOrderCancellation({ subOrder, reason: note });
@@ -1236,6 +1348,11 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
           parentOrder.orderStatus = "delivered";
           parentOrder.isDelivered = true;
           parentOrder.deliveredAt = new Date();
+          if (parentOrder.paymentMethod === "cod" && !parentOrder.isPaid) {
+            parentOrder.isPaid = true;
+            parentOrder.paidAt = new Date();
+            parentOrder.paymentStatus = "captured";
+          }
           parentOrder.statusHistory.push({ status: "delivered", note: "All seller packages delivered" });
           parentDirty = true;
         } else if (allShipped && !["shipped", "delivered"].includes(parentOrder.orderStatus)) {
@@ -1300,9 +1417,17 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if (status === "delivered") {
     order.isDelivered = true;
     order.deliveredAt = new Date();
+    if (order.paymentMethod === "cod" && !order.isPaid) {
+      order.isPaid = true;
+      order.paidAt = new Date();
+      order.paymentStatus = "captured";
+    }
     const deliveredChildren = await SubOrder.find({ parentOrder: order._id });
     for (const child of deliveredChildren) {
       child.orderStatus = "delivered";
+      if (child.paymentMethod === "cod") {
+        child.paymentStatus = "captured";
+      }
       await handleSubOrderDelivery({ subOrder: child });
       await child.save();
     }
@@ -1332,14 +1457,19 @@ const getShipmentPlatforms = asyncHandler(async (req, res) => {
 // @access  Private/Seller
 const previewShipmentEmail = asyncHandler(async (req, res) => {
   let order = null;
+  let matchedSub = false;
   if (req.user.role === "seller") {
     order = await SubOrder.findOne({
       $or: [{ _id: req.params.id }, { subOrderNumber: req.params.id }],
       seller: req.user._id,
     });
+    if (order) matchedSub = true;
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !matchedSub) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1435,6 +1565,9 @@ const saveOrderShipment = asyncHandler(async (req, res) => {
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !isSubOrder) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1479,6 +1612,9 @@ const notifyOrderShipment = asyncHandler(async (req, res) => {
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !isSubOrder) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1555,14 +1691,19 @@ const notifyOrderShipment = asyncHandler(async (req, res) => {
 // @access  Private/Seller
 const sendTrackingEmail = asyncHandler(async (req, res) => {
   let order = null;
+  let matchedSub = false;
   if (req.user?.role === "seller") {
     order = await SubOrder.findOne({
       $or: [{ _id: req.params.id }, { subOrderNumber: req.params.id }],
       seller: req.user._id,
     });
+    if (order) matchedSub = true;
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user?.role === "seller" && !matchedSub) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 

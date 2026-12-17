@@ -280,7 +280,9 @@ const OrderDetailsPage = () => {
             )}
             <div className="flex flex-col gap-1">
               <span className="font-semibold text-sm">
-                {order.orderStatus === "refunded"
+                {order.returnStatus === "Refunded"
+                  ? "Return Completed & Refund Issued"
+                  : order.orderStatus === "refunded"
                   ? "Order Cancelled & Refund Issued"
                   : "Order Cancelled"}
               </span>
