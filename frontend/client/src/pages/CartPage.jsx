@@ -23,9 +23,6 @@ const parseGstRate = (rateStr) => {
   return num > 1 ? num / 100 : num;
 };
 
-const FREE_SHIPPING_THRESHOLD = 999;
-const FLAT_SHIPPING_RATE = Number(import.meta.env.VITE_FLAT_SHIPPING_RATE) || 99;
-
 const CartPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -58,9 +55,7 @@ const CartPage = () => {
       return sum + itemTotal * discountFactor * rate;
     }, 0) * 100
   ) / 100;
-  const shippingPrice =
-    discountedSubtotal >= FREE_SHIPPING_THRESHOLD || discountedSubtotal === 0 ? 0 : FLAT_SHIPPING_RATE;
-  const total = discountedSubtotal + taxPrice + shippingPrice;
+  const total = discountedSubtotal + taxPrice;
 
   const handleApplyCoupon = (e) => {
     e.preventDefault();
@@ -294,8 +289,8 @@ const CartPage = () => {
 
               <div className="price-row">
                 <span>Shipping</span>
-                <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {shippingPrice === 0 ? <span style={{ color: "var(--green)", fontWeight: 700 }}>Free</span> : formatCurrency(shippingPrice)}
+                <span style={{ color: "var(--ink-muted)", fontSize: "0.8125rem" }}>
+                  Calculated at checkout
                 </span>
               </div>
 

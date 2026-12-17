@@ -61,7 +61,10 @@ const fingerprintFor = (userId, snapshot, shippingAddress) =>
 const createRazorpaySession = async ({ user, shippingAddress }) => {
   const rzp = getRazorpay(); // also enforces the live/test key guard
 
-  const snapshot = await buildCheckoutSnapshot(user);
+  const snapshot = await buildCheckoutSnapshot(user, {
+    shippingAddress,
+    paymentMethod: "razorpay",
+  });
   const amount = Math.round(snapshot.totalPrice * 100); // paise
   if (amount < 100) {
     throw ApiError.badRequest("Order total is too low for online payment. Please use Cash on Delivery.");
