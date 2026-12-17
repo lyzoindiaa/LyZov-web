@@ -34,6 +34,15 @@ const { prerenderRoute } = require("./services/prerenderService");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
 const app = express();
+app.set("etag", false);
+
+app.use("/api", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  res.setHeader("Surrogate-Control", "no-store");
+  next();
+});
 const clientOrigin = process.env.CLIENT_URL ||
   (process.env.NODE_ENV === "production" ? "https://lyzov.com" : "http://localhost:5173");
 

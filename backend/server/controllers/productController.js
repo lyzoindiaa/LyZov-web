@@ -101,6 +101,62 @@ const getProducts = asyncHandler(async (req, res) => {
     .populate("categoryPath", "name slug level")
     .populate("seller", "name sellerProfile.businessName sellerProfile.storeSlug sellerProfile.kycStatus");
 
+  const rawSearch = typeof resolvedQuery.search === "string" ? resolvedQuery.search.trim() : "";
+
+  if (rawSearch && !["price-asc", "price-desc", "rating-desc"].includes(resolvedQuery.sort)) {
+    const escapedFull = rawSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const fullRegex = new RegExp(escapedFull, "i");
+    const partRegexes = rawSearch
+      .split(/[\s,]+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+
+    const rankFeatures = new ApiFeatures(Product.find(activeFilter), resolvedQuery).search().filter();
+    const matchedDocs = await rankFeatures.query
+      .select("_id title description createdAt")
+      .lean();
+
+    const scoreDoc = (doc) => {
+      const title = doc.title || "";
+      const desc = doc.description || "";
+      if (fullRegex.test(title)) return 4;
+      if (partRegexes.length > 0 && partRegexes.some((rx) => rx.test(title))) return 3;
+      if (fullRegex.test(desc)) return 2;
+      if (partRegexes.length > 0 && partRegexes.some((rx) => rx.test(desc))) return 1;
+      return 0;
+    };
+
+    matchedDocs.sort((a, b) => {
+      const diff = scoreDoc(b) - scoreDoc(a);
+      if (diff !== 0) return diff;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+
+    const page = Math.max(1, parseInt(resolvedQuery.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(resolvedQuery.limit, 10) || 12));
+    const total = matchedDocs.length;
+    const pageIds = matchedDocs.slice((page - 1) * limit, page * limit).map((d) => d._id);
+
+    const populatedProducts = pageIds.length
+      ? await Product.find({ _id: { $in: pageIds } })
+          .populate("brand", "name slug")
+          .populate("category", "name slug level ancestors parent")
+          .populate("categoryPath", "name slug level")
+          .populate("seller", "name sellerProfile.businessName sellerProfile.storeSlug sellerProfile.kycStatus")
+      : [];
+
+    const byId = new Map(populatedProducts.map((p) => [p._id.toString(), p]));
+    const orderedProducts = pageIds.map((id) => byId.get(id.toString())).filter(Boolean);
+
+    return sendSuccess(res, 200, "Products fetched successfully", orderedProducts, {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit) || 1,
+    });
+  }
+
   const features = new ApiFeatures(baseQuery, resolvedQuery).search().filter().sort().limitFields().paginate();
 
   const products = await features.query;
@@ -249,8 +305,55 @@ const createProduct = asyncHandler(async (req, res) => {
   const requestedLyId = req.body.lyId?.trim();
   const { searchKeyword: normalizedKeywords, tags: keywordTags } = parseSearchKeywords(req.body.searchKeyword);
 
+  const toNumberOrDefault = (val, fallback = 0) => {
+    if (val === "" || val === null || val === undefined) return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const toOptionalNumber = (val) => {
+    if (val === "" || val === null || val === undefined) return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  };
+  const toBooleanOrDefault = (val, fallback = false) => {
+    if (typeof val === "boolean") return val;
+    if (val === "true") return true;
+    if (val === "false") return false;
+    return fallback;
+  };
+
+  let parsedVariants = req.body.variants;
+  if (typeof parsedVariants === "string") {
+    try {
+      parsedVariants = JSON.parse(parsedVariants);
+    } catch {
+      parsedVariants = [];
+    }
+  }
+  if (Array.isArray(parsedVariants)) {
+    parsedVariants = parsedVariants.map((v) => ({
+      ...v,
+      stock: toNumberOrDefault(v?.stock, 0),
+      priceModifier: toNumberOrDefault(v?.priceModifier, 0),
+    }));
+  }
+
   const productData = {
     ...req.body,
+    price: toNumberOrDefault(req.body.price, 0),
+    discountPrice: toNumberOrDefault(req.body.discountPrice, 0),
+    stock: toNumberOrDefault(req.body.stock, 0),
+    weight: toOptionalNumber(req.body.weight),
+    packOf: toOptionalNumber(req.body.packOf),
+    productSizeHeight: toOptionalNumber(req.body.productSizeHeight),
+    productSizeLength: toOptionalNumber(req.body.productSizeLength),
+    productSizeWidth: toOptionalNumber(req.body.productSizeWidth),
+    packagingSizeHeight: toOptionalNumber(req.body.packagingSizeHeight),
+    packagingSizeLength: toOptionalNumber(req.body.packagingSizeLength),
+    packagingSizeWidth: toOptionalNumber(req.body.packagingSizeWidth),
+    isFeatured: toBooleanOrDefault(req.body.isFeatured, false),
+    isActive: toBooleanOrDefault(req.body.isActive, true),
+    ...(Array.isArray(parsedVariants) ? { variants: parsedVariants } : {}),
     seller: req.user?.role === "admin" && req.body.seller ? req.body.seller : req.user?._id,
     moderationStatus: req.body.moderationStatus || "approved",
     mpn: req.body.mpn?.trim() || "",
@@ -397,6 +500,13 @@ const updateProduct = asyncHandler(async (req, res) => {
     "variants", "isFeatured", "isActive", "status"
   ];
 
+  const optionalNumericFields = new Set([
+    "productSizeHeight", "productSizeLength", "productSizeWidth", "weight",
+    "packagingSizeHeight", "packagingSizeLength", "packagingSizeWidth", "packOf",
+    "compareAtPrice", "costPrice",
+  ]);
+  const booleanFields = new Set(["isFeatured", "isActive"]);
+
   allowedFields.forEach((key) => {
     if (req.body[key] !== undefined) {
       if (key === "discountPrice") {
@@ -404,6 +514,29 @@ const updateProduct = asyncHandler(async (req, res) => {
         product[key] = val === "" || val === null || val === undefined ? 0 : Number(val);
       } else if (key === "price" || key === "stock") {
         product[key] = req.body[key] !== "" ? Number(req.body[key]) : product[key];
+      } else if (optionalNumericFields.has(key)) {
+        const val = req.body[key];
+        const num = val === "" || val === null || val === undefined ? null : Number(val);
+        product[key] = Number.isFinite(num) ? num : null;
+      } else if (booleanFields.has(key)) {
+        const val = req.body[key];
+        product[key] = val === true || val === "true";
+      } else if (key === "variants") {
+        let parsed = req.body[key];
+        if (typeof parsed === "string") {
+          try {
+            parsed = JSON.parse(parsed);
+          } catch {
+            parsed = product.variants;
+          }
+        }
+        if (Array.isArray(parsed)) {
+          product.variants = parsed.map((v) => ({
+            ...v,
+            stock: Number.isFinite(Number(v?.stock)) ? Number(v.stock) : 0,
+            priceModifier: Number.isFinite(Number(v?.priceModifier)) ? Number(v.priceModifier) : 0,
+          }));
+        }
       } else {
         product[key] = req.body[key];
       }
@@ -531,7 +664,7 @@ const getSellerStorefront = asyncHandler(async (req, res) => {
 const getMyProducts = asyncHandler(async (req, res) => {
   const page = Number(req.query.page) || 1;
   const limit = Number(req.query.limit) || 50;
-  const search = req.query.search?.trim();
+  const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
 
   const filter = {};
   if (req.user.role === "seller") {
@@ -542,10 +675,11 @@ const getMyProducts = asyncHandler(async (req, res) => {
   }
 
   if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     filter.$or = [
-      { title: { $regex: search, $options: "i" } },
-      { lyId: { $regex: search, $options: "i" } },
-      { sku: { $regex: search, $options: "i" } },
+      { title: { $regex: escapedSearch, $options: "i" } },
+      { lyId: { $regex: escapedSearch, $options: "i" } },
+      { sku: { $regex: escapedSearch, $options: "i" } },
     ];
   }
 

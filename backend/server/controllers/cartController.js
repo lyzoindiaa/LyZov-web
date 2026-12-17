@@ -13,25 +13,66 @@ const getOrCreateCart = async (userId) => {
   return cart;
 };
 
+const CART_PRODUCT_SELECT =
+  "slug images gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight";
+
+const syncAndPopulateCart = async (cart) => {
+  await cart.populate("items.product", CART_PRODUCT_SELECT);
+
+  let needsSave = false;
+  const validItems = [];
+
+  for (const item of cart.items) {
+    // Drop items whose product no longer exists in the database
+    if (!item.product) {
+      needsSave = true;
+      continue;
+    }
+
+    const livePrice =
+      item.product.discountPrice > 0 ? item.product.discountPrice : item.product.price;
+    const liveImage = item.product.images?.[0]?.url || item.image;
+    const liveGstRate = item.product.gstRate || null;
+
+    if (item.name !== item.product.title) {
+      item.name = item.product.title;
+      needsSave = true;
+    }
+    if (Number(item.price) !== Number(livePrice)) {
+      item.price = Number(livePrice);
+      needsSave = true;
+    }
+    if (liveImage && item.image !== liveImage) {
+      item.image = liveImage;
+      needsSave = true;
+    }
+    if (item.gstRate !== liveGstRate) {
+      item.gstRate = liveGstRate;
+      needsSave = true;
+    }
+
+    validItems.push(item);
+  }
+
+  if (validItems.length !== cart.items.length) {
+    cart.items = validItems;
+    needsSave = true;
+  }
+
+  if (needsSave) {
+    await cart.save();
+    await cart.populate("items.product", CART_PRODUCT_SELECT);
+  }
+
+  return cart;
+};
+
 // @desc    Get current user's cart
 // @route   GET /api/cart
 // @access  Private
 const getCart = asyncHandler(async (req, res) => {
   const cart = await getOrCreateCart(req.user._id);
-  await cart.populate(
-    "items.product",
-    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
-  );
-  let needsSave = false;
-  for (const item of cart.items) {
-    if (!item.gstRate && item.product && item.product.gstRate) {
-      item.gstRate = item.product.gstRate;
-      needsSave = true;
-    }
-  }
-  if (needsSave) {
-    await cart.save();
-  }
+  await syncAndPopulateCart(cart);
   return sendSuccess(res, 200, "Cart fetched successfully", cart);
 });
 
@@ -100,10 +141,7 @@ const addItemToCart = asyncHandler(async (req, res) => {
   }
 
   await cart.save();
-  await cart.populate(
-    "items.product",
-    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
-  );
+  await syncAndPopulateCart(cart);
 
   return sendSuccess(res, 200, "Item added to cart", cart);
 });
@@ -150,10 +188,7 @@ const updateCartItem = asyncHandler(async (req, res) => {
     item.gstRate = product.gstRate;
   }
   await cart.save();
-  await cart.populate(
-    "items.product",
-    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
-  );
+  await syncAndPopulateCart(cart);
 
   return sendSuccess(res, 200, "Cart item updated", cart);
 });
@@ -171,10 +206,7 @@ const removeCartItem = asyncHandler(async (req, res) => {
 
   cart.items.pull(req.params.itemId);
   await cart.save();
-  await cart.populate(
-    "items.product",
-    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
-  );
+  await syncAndPopulateCart(cart);
 
   return sendSuccess(res, 200, "Item removed from cart", cart);
 });

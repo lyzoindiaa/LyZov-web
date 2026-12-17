@@ -346,6 +346,17 @@ const AdminLayout = () => {
                 {user?.name || "Admin"}
               </span>
             </div>
+
+            {/* Persistent Topbar Logout */}
+            <button
+              type="button"
+              onClick={() => dispatch(logoutUser())}
+              aria-label="Log out"
+              title="Log out"
+              className="btn-icon p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+            >
+              <LogOut size={16} />
+            </button>
           </div>
         </header>
 
