@@ -49,6 +49,7 @@ const EmailHistoryPage = lazy(routeLoaders.EmailHistoryPage);
 // Seller Portal
 const AdminLayout = lazy(routeLoaders.AdminLayout);
 const AdminAnalyticsPage = lazy(routeLoaders.AdminAnalyticsPage);
+const AdminReportsPage = lazy(routeLoaders.AdminReportsPage);
 const AdminProductsPage = lazy(routeLoaders.AdminProductsPage);
 const AdminProductAddPage = lazy(routeLoaders.AdminProductAddPage);
 const AdminProductEditPage = lazy(routeLoaders.AdminProductEditPage);
@@ -253,6 +254,7 @@ function App() {
             }
           >
             <Route index element={<AdminAnalyticsPage />} />
+            <Route path="reports" element={<AdminReportsPage />} />
             <Route path="products" element={<AdminProductsPage />} />
             <Route path="products/add" element={<AdminProductAddPage />} />
             <Route path="products/:id/edit" element={<AdminProductEditPage />} />
@@ -279,6 +281,7 @@ function App() {
             }
           >
             <Route index element={<AdminDashboardPage />} />
+            <Route path="reports" element={<AdminReportsPage />} />
             {/* [SINGLE-SELLER MODE] <Route path="sellers" element={<AdminSellersPage />} /> */}
             {/* [SINGLE-SELLER MODE] <Route path="sellers/:id" element={<AdminSellerDetailsPage />} /> */}
             {/* [SINGLE-SELLER MODE] <Route path="moderation" element={<AdminProductModerationPage />} /> */}

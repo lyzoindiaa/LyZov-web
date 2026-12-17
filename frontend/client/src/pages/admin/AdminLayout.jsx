@@ -21,6 +21,7 @@ import {
   Wrench,
   Wallet,
   Ticket,
+  FileSpreadsheet,
 } from "lucide-react";
 import { logoutUser } from "../../features/auth/authSlice";
 import { resetCartLocal } from "../../features/cart/cartSlice";
@@ -32,6 +33,7 @@ import SEO from "../../components/common/SEO";
 
 const navItems = [
   { label: "Analytics", to: "/seller", icon: BarChart3, end: true },
+  { label: "Reports", to: "/seller/reports", icon: FileSpreadsheet },
   { label: "Products", to: "/seller/products", icon: Boxes },
   { label: "Coupons & Discounts", to: "/seller/coupons", icon: Ticket },
   { label: "Categories", to: "/seller/categories", icon: Tags },
@@ -53,7 +55,8 @@ const AdminLayout = () => {
   // Determine breadcrumb title
   const currentPath = location.pathname;
   let activeTitle = "Overview";
-  if (currentPath.includes("/products")) activeTitle = "Products Management";
+  if (currentPath.includes("/reports")) activeTitle = "Reports & Exports";
+  else if (currentPath.includes("/products")) activeTitle = "Products Management";
   else if (currentPath.includes("/categories")) activeTitle = "Categories Management";
   else if (currentPath.includes("/brands")) activeTitle = "Brands Management";
   else if (currentPath.includes("/orders")) activeTitle = "Orders Management";

@@ -12,6 +12,20 @@ export const adminService = {
     return res.data;
   },
 
+  // ── Reports & CSV Export (Admin & Seller) ──
+  getReport: async (params = {}) => {
+    const res = await api.get("/seller/reports", { params });
+    return res.data;
+  },
+
+  exportReportCsv: async (params = {}) => {
+    const res = await api.get("/seller/reports/export", {
+      params,
+      responseType: "blob",
+    });
+    return res;
+  },
+
   // ── Seller Management ──
   getSellers: async (params = {}) => {
     const res = await api.get("/admin/sellers", { params });

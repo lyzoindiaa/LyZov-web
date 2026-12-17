@@ -24,6 +24,7 @@ export const routeLoaders = {
 
   AdminLayout: () => import("../pages/admin/AdminLayout"),
   AdminAnalyticsPage: () => import("../pages/admin/AdminAnalyticsPage"),
+  AdminReportsPage: () => import("../pages/admin/AdminReportsPage"),
   AdminProductsPage: () => import("../pages/admin/AdminProductsPage"),
   AdminProductAddPage: () => import("../pages/admin/AdminProductAddPage"),
   AdminProductEditPage: () => import("../pages/admin/AdminProductEditPage"),
@@ -85,6 +86,7 @@ export const prefetchPortalRoutes = (role) =>
       warmLoaders([
         "AdminLayout",
         "AdminAnalyticsPage",
+        "AdminReportsPage",
         "AdminProductsPage",
         "AdminProductAddPage",
         "AdminCategoriesPage",
@@ -103,6 +105,7 @@ export const prefetchPortalRoutes = (role) =>
       warmLoaders([
         "SuperAdminLayout",
         "AdminDashboardPage",
+        "AdminReportsPage",
         "AdminCouponsPage",
         "AdminBrandsPage",
         "AdminCategoriesPage",
@@ -141,6 +144,7 @@ const pathLoaderMap = [
   ["/dashboard/emails", ["EmailHistoryPage"]],
   ["/dashboard/support", ["ContactPage"]],
   ["/dashboard", ["DashboardLayout", "OrdersPage"]],
+  ["/seller/reports", ["AdminReportsPage"]],
   ["/seller/products/add", ["AdminProductAddPage"]],
   ["/seller/products", ["AdminProductsPage", "AdminProductAddPage", "AdminProductEditPage"]],
   ["/seller/categories/add", ["AdminCategoryAddPage"]],
@@ -152,6 +156,7 @@ const pathLoaderMap = [
   ["/seller/emails", ["AdminEmailsPage"]],
   ["/seller/settings", ["SellerSettingsPage"]],
   ["/seller", ["AdminLayout", "AdminAnalyticsPage"]],
+  ["/admin/reports", ["AdminReportsPage"]],
   ["/admin/categories/add", ["AdminCategoryAddPage"]],
   ["/admin/categories", ["AdminCategoriesPage", "AdminCategoryAddPage", "AdminCategoryEditPage"]],
   ["/admin/brands", ["AdminBrandsPage"]],
