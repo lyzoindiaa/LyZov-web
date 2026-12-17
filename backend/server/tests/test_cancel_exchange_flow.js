@@ -13,9 +13,13 @@ const Order = require("../models/Order");
 const Shipment = require("../models/Shipment");
 const Product = require("../models/Product");
 const Notification = require("../models/Notification");
+const crypto = require("crypto");
 const User = require("../models/User");
 const SubOrder = require("../models/SubOrder");
 const Payout = require("../models/Payout");
+const Coupon = require("../models/Coupon");
+const PaymentEvent = require("../models/PaymentEvent");
+const paymentController = require("../controllers/paymentController");
 const shiprocketService = require("../services/shiprocketService");
 const razorpayConfig = require("../config/razorpay");
 
@@ -82,16 +86,21 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   let originalSubOrderFindByIdAndUpdate;
   let originalSubOrderUpdateMany;
   let originalPayoutFindByIdAndUpdate;
+  let originalCouponFindOneAndUpdate;
+  let originalPaymentEventCreate;
   let savedEnv = {};
 
   beforeEach(() => {
     savedEnv = {
       SHIPROCKET_ENABLED: process.env.SHIPROCKET_ENABLED,
+      SHIPROCKET_EMAIL: process.env.SHIPROCKET_EMAIL,
+      SHIPROCKET_PASSWORD: process.env.SHIPROCKET_PASSWORD,
       SHIPROCKET_AUTO_SHIP: process.env.SHIPROCKET_AUTO_SHIP,
       SHIPROCKET_AUTO_PICKUP: process.env.SHIPROCKET_AUTO_PICKUP,
       SHIPROCKET_WEBHOOK_SECRET: process.env.SHIPROCKET_WEBHOOK_SECRET,
       RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
       RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+      RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
     };
     process.env.SHIPROCKET_ENABLED = "false";
     delete process.env.SHIPROCKET_WEBHOOK_SECRET;
@@ -117,6 +126,8 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     originalSubOrderFindByIdAndUpdate = SubOrder.findByIdAndUpdate;
     originalSubOrderUpdateMany = SubOrder.updateMany;
     originalPayoutFindByIdAndUpdate = Payout.findByIdAndUpdate;
+    originalCouponFindOneAndUpdate = Coupon.findOneAndUpdate;
+    originalPaymentEventCreate = PaymentEvent.create;
 
     // Default mocks
     Notification.create = async () => ({ _id: new mongoose.Types.ObjectId() });
@@ -133,6 +144,8 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     SubOrder.findByIdAndUpdate = async () => ({});
     SubOrder.updateMany = async () => ({});
     Payout.findByIdAndUpdate = async () => ({});
+    Coupon.findOneAndUpdate = async () => ({});
+    PaymentEvent.create = async () => ({});
 
     Order.findOneAndUpdate = async (query, update) => {
       const order = await Order.findById(query._id);
@@ -174,6 +187,8 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     SubOrder.findByIdAndUpdate = originalSubOrderFindByIdAndUpdate;
     SubOrder.updateMany = originalSubOrderUpdateMany;
     Payout.findByIdAndUpdate = originalPayoutFindByIdAndUpdate;
+    Coupon.findOneAndUpdate = originalCouponFindOneAndUpdate;
+    PaymentEvent.create = originalPaymentEventCreate;
   });
 
   // -------------------------------------------------------------
@@ -727,5 +742,367 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     } finally {
       rzpClient.payments.refund = originalRzpRefund;
     }
+  });
+
+  // -------------------------------------------------------------
+  // CAN-04: Admin/Seller dropdown cancellation cancels Shiprocket, refunds Razorpay, unlocks coupon, clears tracking & locks status
+  // -------------------------------------------------------------
+  test("CAN-04: updateOrderStatus('cancelled') cancels Shiprocket AWB, refunds Razorpay, clears tracking, releases coupon, voids SubOrder & locks terminal state", async () => {
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+    process.env.RAZORPAY_KEY_ID = "rzp_test_cancel04";
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_cancel04";
+
+    const rzpClient = razorpayConfig.getRazorpay();
+    const originalRzpRefund = rzpClient.payments.refund;
+
+    let rzpRefunded = false;
+    rzpClient.payments.refund = async (paymentId, payload) => {
+      rzpRefunded = paymentId === "pay_cancel_04" && payload.amount === 199900;
+      return { id: "rfnd_cancel_04", status: "processed" };
+    };
+
+    try {
+      let awbCancelled = false;
+      let srOrderCancelled = false;
+      shiprocketService.cancelShipmentAwbs = async (awbs) => {
+        awbCancelled = awbs.includes("SR-AWB-CAN04");
+      };
+      shiprocketService.cancelOrders = async (ids) => {
+        srOrderCancelled = ids.includes(440044);
+      };
+
+      let couponReleased = false;
+      Coupon.findOneAndUpdate = async (q) => {
+        if (q?.code === "WELCOME10") couponReleased = true;
+        return {};
+      };
+
+      const mockSubOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        subOrderNumber: "NC-CAN04-S01",
+        orderStatus: "processing",
+        paymentStatus: "captured",
+        trackingNumber: "SR-AWB-CAN04",
+        trackingUrl: "https://shiprocket.co/tracking/SR-AWB-CAN04",
+        payoutStatus: "pending",
+        save: async function () { return this; },
+      };
+      SubOrder.find = async () => [mockSubOrder];
+
+      const mockShipment = {
+        _id: new mongoose.Types.ObjectId(),
+        waybillNumber: "SR-AWB-CAN04",
+        shiprocketOrderId: 440044,
+        status: "Pickup Scheduled",
+        save: async function () { return this; },
+      };
+      Shipment.findOne = async () => mockShipment;
+
+      const mockOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-CAN-04",
+        user: userId,
+        orderStatus: "processing",
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        isPaid: true,
+        totalPrice: 1999,
+        couponCode: "welcome10",
+        trackingNumber: "SR-AWB-CAN04",
+        trackingUrl: "https://shiprocket.co/tracking/SR-AWB-CAN04",
+        payment: {
+          razorpayPaymentId: "pay_cancel_04",
+          amount: 199900,
+          refunds: [],
+        },
+        items: [{ product: productId, name: "Silk Shirt", quantity: 1, price: 1999 }],
+        statusHistory: [],
+        cancellationClaimedAt: null,
+        save: async function () { return this; },
+      };
+
+      Order.findById = async () => mockOrder;
+
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: mockOrder._id.toString() },
+        body: { status: "cancelled", note: "Item damaged during QC" },
+      });
+
+      await orderController.updateOrderStatus(req, res, next);
+
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(awbCancelled, true, "Shiprocket AWB must be cancelled");
+      assert.strictEqual(srOrderCancelled, true, "Shiprocket Order must be cancelled");
+      assert.strictEqual(rzpRefunded, true, "Razorpay payment must be refunded");
+      assert.strictEqual(couponReleased, true, "Used coupon must be unlocked");
+      assert.strictEqual(mockOrder.orderStatus, "refunded");
+      assert.strictEqual(mockOrder.paymentStatus, "refunded");
+      assert.strictEqual(mockOrder.trackingNumber, "", "Stale trackingNumber must be cleared on Order");
+      assert.strictEqual(mockSubOrder.trackingNumber, "", "Stale trackingNumber must be cleared on SubOrder");
+      assert.strictEqual(mockSubOrder.payoutStatus, "refunded");
+
+      // Terminal lock check: attempting to revert refunded -> processing must throw 400
+      const { req: reqRevert, res: resRevert, next: nextRevert } = createMockReqRes({
+        user: adminUser,
+        params: { id: mockOrder._id.toString() },
+        body: { status: "processing" },
+      });
+      await assert.rejects(
+        () => orderController.updateOrderStatus(reqRevert, resRevert, nextRevert),
+        /permanently locked/i
+      );
+    } finally {
+      rzpClient.payments.refund = originalRzpRefund;
+    }
+  });
+
+  // -------------------------------------------------------------
+  // CAN-05: RTO Initiated holds money; RTO Delivered auto-refunds Razorpay, restores stock & voids SubOrder payout
+  // -------------------------------------------------------------
+  test("CAN-05: Shiprocket RTO Initiated does not refund prematurely; RTO Delivered auto-refunds Razorpay, restores stock, unlocks coupon & voids payout", async () => {
+    process.env.RAZORPAY_KEY_ID = "rzp_test_rto05";
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_rto05";
+
+    const rzpClient = razorpayConfig.getRazorpay();
+    const originalRzpRefund = rzpClient.payments.refund;
+
+    let rtoRefundCalls = 0;
+    rzpClient.payments.refund = async () => {
+      rtoRefundCalls += 1;
+      return { id: "rfnd_rto_05", status: "processed" };
+    };
+
+    try {
+      let stockRestored = false;
+      Product.findByIdAndUpdate = async (id, update) => {
+        if (update?.$inc?.stock > 0) stockRestored = true;
+        return { _id: id, stock: 5 };
+      };
+
+      const mockSubOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        subOrderNumber: "NC-RTO05-S01",
+        orderStatus: "shipped",
+        paymentStatus: "captured",
+        trackingNumber: "SR-RTO-05",
+        payoutStatus: "pending",
+        save: async function () { return this; },
+      };
+      SubOrder.find = async () => [mockSubOrder];
+
+      const mockOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-RTO-05",
+        user: userId,
+        orderStatus: "shipped",
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        isPaid: true,
+        totalPrice: 1499,
+        trackingNumber: "SR-RTO-05",
+        payment: {
+          razorpayPaymentId: "pay_rto_05",
+          amount: 149900,
+          refunds: [],
+        },
+        items: [{ product: productId, name: "Trousers", quantity: 1, price: 1499 }],
+        statusHistory: [],
+        cancellationClaimedAt: null,
+        save: async function () { return this; },
+      };
+
+      const mockShipment = {
+        _id: new mongoose.Types.ObjectId(),
+        order: mockOrder._id,
+        direction: "forward",
+        waybillNumber: "SR-RTO-05",
+        courierName: "Xpressbees",
+        status: "Out for Delivery",
+        save: async function () { return this; },
+      };
+
+      Shipment.findOne = () => ({ sort: async () => mockShipment });
+      Order.findById = async () => mockOrder;
+
+      // 1. RTO Initiated -> logs note, NO refund yet
+      {
+        const { req, res } = createMockReqRes({
+          body: { awb: "SR-RTO-05", current_status: "RTO Initiated", current_status_id: 9 },
+        });
+        await shippingController.trackingWebhook(req, res);
+        assert.strictEqual(res.getStatusCode(), 200);
+        assert.strictEqual(rtoRefundCalls, 0, "Must NOT refund while parcel is still returning");
+        assert.strictEqual(mockOrder.orderStatus, "shipped");
+      }
+
+      // 2. RTO Delivered -> parcel back at warehouse -> auto-refunds, restores stock, voids payout
+      {
+        const { req, res } = createMockReqRes({
+          body: { awb: "SR-RTO-05", current_status: "RTO Delivered", current_status_id: 10 },
+        });
+        await shippingController.trackingWebhook(req, res);
+        assert.strictEqual(res.getStatusCode(), 200);
+        assert.strictEqual(rtoRefundCalls, 1, "Must trigger Razorpay refund upon RTO Delivered");
+        assert.strictEqual(stockRestored, true, "Stock must be restored upon RTO Delivered");
+        assert.strictEqual(mockOrder.orderStatus, "refunded");
+        assert.strictEqual(mockOrder.paymentStatus, "refunded");
+        assert.strictEqual(mockOrder.trackingNumber, "");
+        assert.strictEqual(mockSubOrder.payoutStatus, "refunded");
+      }
+    } finally {
+      rzpClient.payments.refund = originalRzpRefund;
+    }
+  });
+
+  // -------------------------------------------------------------
+  // RET-08: COD Return requires UPI/Bank payout details & UTR reference on refund completion
+  // -------------------------------------------------------------
+  test("RET-08: COD return enforces customer UPI/Bank payout details and requires admin UTR reference on refund", async () => {
+    const mockCodOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-COD-RET08",
+      user: userId,
+      orderStatus: "delivered",
+      deliveredAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      returnStatus: "Not Requested",
+      paymentMethod: "cod",
+      paymentStatus: "captured",
+      isPaid: true,
+      totalPrice: 1299,
+      items: [{ product: productId, name: "Oxford Shoes", quantity: 1, price: 1299 }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    Order.findById = async () => mockCodOrder;
+
+    // 1. Missing UPI/Bank details on COD return -> 400
+    {
+      const { req, res, next } = createMockReqRes({
+        user: customerUser,
+        params: { id: mockCodOrder._id.toString() },
+        body: { reason: "Size too tight", isExchange: false },
+      });
+      await assert.rejects(
+        () => orderController.returnRequest(req, res, next),
+        /UPI ID|Bank Account/i
+      );
+    }
+
+    // 2. Valid UPI ID -> 200 and stores returnPayoutDetails
+    {
+      const { req, res, next } = createMockReqRes({
+        user: customerUser,
+        params: { id: mockCodOrder._id.toString() },
+        body: {
+          reason: "Size too tight",
+          isExchange: false,
+          returnPayoutDetails: { upiId: "rahul.sharma@okicici" },
+        },
+      });
+      await orderController.returnRequest(req, res, next);
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(mockCodOrder.returnStatus, "Requested");
+      assert.strictEqual(mockCodOrder.returnPayoutDetails.upiId, "rahul.sharma@okicici");
+    }
+
+    // 3. Warehouse receives item; completing COD refund without UTR -> 400
+    mockCodOrder.returnStatus = "Returned";
+    {
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: mockCodOrder._id.toString() },
+        body: { note: "Inspected" },
+      });
+      await assert.rejects(
+        () => orderController.completeReturnRefund(req, res, next),
+        /UTR reference/i
+      );
+    }
+
+    // 4. Completing COD refund with UTR -> 200, records manual_cod refund receipt
+    {
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: mockCodOrder._id.toString() },
+        body: { refundReference: "UTR435219874512", note: "Transferred via UPI" },
+      });
+      await orderController.completeReturnRefund(req, res, next);
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(mockCodOrder.returnStatus, "Refunded");
+      assert.strictEqual(mockCodOrder.orderStatus, "refunded");
+      assert.strictEqual(mockCodOrder.payment.refunds[0].refundId, "UTR435219874512");
+      assert.strictEqual(mockCodOrder.payment.refunds[0].method, "manual_cod");
+    }
+  });
+
+  // -------------------------------------------------------------
+  // PAY-01: Razorpay Webhook syncs refund.processed & refund.failed
+  // -------------------------------------------------------------
+  test("PAY-01: handleRazorpayWebhook syncs refund.processed and refund.failed onto Order", async () => {
+    process.env.RAZORPAY_WEBHOOK_SECRET = "rzp_wh_secret_test";
+
+    const mockOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-RZP-WH01",
+      user: userId,
+      orderStatus: "processing",
+      paymentMethod: "razorpay",
+      paymentStatus: "captured",
+      isPaid: true,
+      totalPrice: 2500,
+      trackingNumber: "SR-WH-AWB",
+      payment: {
+        razorpayPaymentId: "pay_wh_2500",
+        amount: 250000,
+        refunds: [],
+      },
+      items: [{ product: productId, name: "Jacket", quantity: 1, price: 2500 }],
+      statusHistory: [],
+      cancellationClaimedAt: null,
+      save: async function () { return this; },
+    };
+
+    Order.findOne = async () => mockOrder;
+
+    // Dashboard-initiated full refund.processed webhook
+    const payloadObj = {
+      event: "refund.processed",
+      payload: {
+        refund: {
+          entity: {
+            id: "rfnd_wh_9900",
+            payment_id: "pay_wh_2500",
+            amount: 250000,
+            status: "processed",
+          },
+        },
+      },
+    };
+    const rawBody = JSON.stringify(payloadObj);
+    const sig = crypto
+      .createHmac("sha256", "rzp_wh_secret_test")
+      .update(rawBody)
+      .digest("hex");
+
+    const { req, res, next } = createMockReqRes({
+      headers: {
+        "x-razorpay-signature": sig,
+        "x-razorpay-event-id": "evt_rfnd_01",
+      },
+      body: payloadObj,
+    });
+    req.rawBody = rawBody;
+
+    await paymentController.handleRazorpayWebhook(req, res, next);
+    assert.strictEqual(res.getStatusCode(), 200);
+    assert.strictEqual(mockOrder.orderStatus, "refunded");
+    assert.strictEqual(mockOrder.paymentStatus, "refunded");
+    assert.strictEqual(mockOrder.trackingNumber, "");
+    assert.strictEqual(mockOrder.payment.refunds[0].refundId, "rfnd_wh_9900");
+    assert.strictEqual(mockOrder.payment.refunds[0].status, "processed");
   });
 });

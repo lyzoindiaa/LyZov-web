@@ -6,8 +6,15 @@ const Order = require("../models/Order");
 const SubOrder = require("../models/SubOrder");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
-const { emailCustomerOrderStatusUpdate } = require("../utils/orderCustomerNotifications");
-const { handleSubOrderDelivery } = require("../services/settlementService");
+const {
+  emailCustomerOrderStatusUpdate,
+  emailCustomerOrderCancelled,
+} = require("../utils/orderCustomerNotifications");
+const {
+  handleSubOrderDelivery,
+  handleSubOrderCancellation,
+} = require("../services/settlementService");
+const { restoreStockForItems } = require("../services/stockService");
 
 const PRODUCT_SHIPPING_FIELDS =
   "title slug images sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight seller";
@@ -1742,14 +1749,144 @@ async function applyShipmentStatusTransition(
           });
           await order.save();
         } else if (
-          ["RTO Initiated", "RTO Delivered", "RTO"].includes(mappedStatus) &&
+          ["RTO Initiated", "RTO"].includes(mappedStatus) &&
           !["cancelled", "refunded", "delivered"].includes(order.orderStatus)
         ) {
           order.statusHistory.push({
             status: order.orderStatus,
-            note: `Shipment marked ${mappedStatus} by ${activeCourier} (AWB: ${activeWaybill})`,
+            note: `Return-to-Origin (${mappedStatus}) initiated by ${activeCourier} (AWB: ${activeWaybill}). Cancellation & refund will complete once package arrives at warehouse.`,
           });
           await order.save();
+
+          await Notification.create({
+            user: order.user,
+            title: "Delivery Unsuccessful — Returning to Warehouse",
+            message: `Courier ${activeCourier} could not complete delivery for order ${order.orderNumber} and is returning the parcel to our warehouse.`,
+            type: "order",
+            link: `/dashboard/orders/${order._id}`,
+          }).catch(() => {});
+        } else if (
+          mappedStatus === "RTO Delivered" &&
+          !["cancelled", "refunded", "delivered"].includes(order.orderStatus) &&
+          !order.cancellationClaimedAt
+        ) {
+          let rtoOrder = order;
+          if (mongoose.connection?.readyState === 1 && typeof Order.findOneAndUpdate === "function") {
+            rtoOrder = await Order.findOneAndUpdate(
+              {
+                _id: order._id,
+                cancellationClaimedAt: null,
+                orderStatus: { $nin: ["cancelled", "refunded", "delivered"] },
+              },
+              { $set: { cancellationClaimedAt: new Date() } },
+              { new: true }
+            );
+          } else {
+            rtoOrder.cancellationClaimedAt = new Date();
+          }
+
+          if (rtoOrder) {
+            if (!Array.isArray(rtoOrder.statusHistory)) rtoOrder.statusHistory = [];
+            const rtoReason = `Courier RTO Delivered back to warehouse (${activeCourier} AWB: ${activeWaybill})`;
+
+            rtoOrder.trackingNumber = "";
+            rtoOrder.trackingUrl = "";
+            rtoOrder.shippingPlatform = "";
+            rtoOrder.shippingPlatformLabel = "";
+            rtoOrder.trackingAssignedAt = null;
+
+            if (
+              rtoOrder.paymentMethod === "razorpay" &&
+              rtoOrder.isPaid &&
+              rtoOrder.payment?.razorpayPaymentId &&
+              rtoOrder.paymentStatus !== "refunded"
+            ) {
+              const { refundPayment } = require("../services/paymentService");
+              const refundAmountPaise =
+                rtoOrder.payment.amount || Math.round((Number(rtoOrder.totalPrice) || 0) * 100);
+              try {
+                const refund = await refundPayment({
+                  paymentId: rtoOrder.payment.razorpayPaymentId,
+                  amountPaise: refundAmountPaise,
+                  reason: rtoReason,
+                  orderId: rtoOrder._id,
+                });
+                rtoOrder.orderStatus = "refunded";
+                rtoOrder.paymentStatus = "refunded";
+                if (!rtoOrder.payment.refunds) rtoOrder.payment.refunds = [];
+                rtoOrder.payment.refunds.push({
+                  refundId: refund?.id,
+                  amount: refundAmountPaise,
+                  status: refund?.status || "processed",
+                  method: "razorpay",
+                });
+                rtoOrder.statusHistory.push({
+                  status: "refunded",
+                  note: `${rtoReason} — Automatic Razorpay refund issued (${refund?.id || "processed"}).`,
+                });
+              } catch (refundErr) {
+                console.error("[Shiprocket RTO] Auto-refund failed:", refundErr.message);
+                rtoOrder.orderStatus = "cancelled";
+                rtoOrder.paymentStatus = "refund_pending";
+                rtoOrder.statusHistory.push({
+                  status: "cancelled",
+                  note: `${rtoReason} — Automatic Razorpay refund failed (${refundErr.message}); manual refund required.`,
+                });
+              }
+            } else {
+              rtoOrder.orderStatus = "cancelled";
+              rtoOrder.statusHistory.push({
+                status: "cancelled",
+                note: `${rtoReason} — Order marked cancelled.`,
+              });
+            }
+
+            await restoreStockForItems(rtoOrder.items || []);
+
+            if (rtoOrder.couponCode) {
+              const { releaseCoupon } = require("../services/checkoutService");
+              if (typeof releaseCoupon === "function") {
+                await releaseCoupon(rtoOrder.couponCode, rtoOrder.user);
+              }
+            }
+
+            const rtoChildren = (await SubOrder.find({ parentOrder: rtoOrder._id })) || [];
+            for (const child of rtoChildren) {
+              child.orderStatus = rtoOrder.orderStatus;
+              if (rtoOrder.paymentStatus === "refunded") {
+                child.paymentStatus = "refunded";
+              }
+              child.cancelReason = rtoReason;
+              child.trackingNumber = "";
+              child.trackingUrl = "";
+              child.shippingPlatform = "";
+              child.shippingPlatformLabel = "";
+              child.trackingAssignedAt = null;
+              await handleSubOrderCancellation({ subOrder: child, reason: rtoReason });
+              await child.save();
+            }
+
+            rtoOrder.cancelReason = rtoReason;
+            await rtoOrder.save();
+
+            await Notification.create({
+              user: rtoOrder.user,
+              title:
+                rtoOrder.orderStatus === "refunded"
+                  ? "Order Returned to Warehouse & Refunded"
+                  : "Order Returned to Warehouse (Cancelled)",
+              message:
+                rtoOrder.orderStatus === "refunded"
+                  ? `Your undelivered order ${rtoOrder.orderNumber} returned to our warehouse and a full refund has been initiated.`
+                  : `Your undelivered order ${rtoOrder.orderNumber} returned to our warehouse and has been cancelled.`,
+              type: "order",
+              link: `/dashboard/orders/${rtoOrder._id}`,
+            }).catch(() => {});
+
+            emailCustomerOrderCancelled(rtoOrder, rtoReason).catch((err) =>
+              console.error("[EmailService] RTO cancellation email error:", err.message)
+            );
+          }
         }
       }
     }

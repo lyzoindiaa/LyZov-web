@@ -9,16 +9,24 @@ import Button from "../../components/ui/Button";
 import Pagination from "../../components/common/Pagination";
 
 const ALL_STATUS_OPTIONS = ["pending", "processing", "shipped", "delivered", "cancelled", "refunded"];
+const FORWARD_STATUSES = ["pending", "processing", "shipped", "delivered"];
 
 /**
- * Returns the status options available for a given current status.
- * Once an order is 'delivered', it cannot revert to earlier stages.
+ * Returns valid forward transitions for an order.
+ * - delivered / cancelled / refunded are locked terminal states.
+ * - shipped can only move forward to delivered (cancellations after dispatch happen via courier RTO).
+ * - pending / processing can move forward or be cancelled (which auto-cancels Shiprocket & refunds Razorpay).
  */
 function getAvailableStatuses(currentStatus) {
-  if (currentStatus === "delivered") {
-    return ["delivered", "cancelled", "refunded"];
+  if (["delivered", "cancelled", "refunded"].includes(currentStatus)) {
+    return [currentStatus];
   }
-  return ALL_STATUS_OPTIONS;
+  if (currentStatus === "shipped") {
+    return ["shipped", "delivered"];
+  }
+  const idx = FORWARD_STATUSES.indexOf(currentStatus);
+  if (idx === -1) return [currentStatus];
+  return [...FORWARD_STATUSES.slice(idx), "cancelled"];
 }
 
 const AdminOrdersPage = () => {
@@ -28,8 +36,10 @@ const AdminOrdersPage = () => {
   const [statusFilter, setStatusFilter] = useState("");
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
 
-  // Delivered confirmation modal state
+  // Delivered & Cancel confirmation modal state
   const [pendingDelivery, setPendingDelivery] = useState(null); // { orderId, order }
+  const [pendingCancel, setPendingCancel] = useState(null); // { orderId, order }
+  const [cancelReasonInput, setCancelReasonInput] = useState("Out of stock / Unable to fulfill");
   const [isConfirming, setIsConfirming] = useState(false);
 
   const loadOrders = async (page = pagination.page, limit = pagination.limit) => {
@@ -63,12 +73,40 @@ const AdminOrdersPage = () => {
       setPendingDelivery({ orderId, order });
       return;
     }
+    // Intercept "cancelled" — confirm Shiprocket cancel & automatic Razorpay refund
+    if (newStatus === "cancelled") {
+      setCancelReasonInput("Out of stock / Unable to fulfill");
+      setPendingCancel({ orderId, order });
+      return;
+    }
     try {
       await orderService.updateOrderStatus(orderId, { status: newStatus });
       toast.success("Order status updated");
       loadOrders();
     } catch (err) {
       toast.error(err.response?.data?.message || "Could not update order status");
+    }
+  };
+
+  const handleConfirmCancelOrder = async () => {
+    if (!pendingCancel) return;
+    setIsConfirming(true);
+    try {
+      const res = await orderService.adminCancelOrder(
+        pendingCancel.orderId,
+        cancelReasonInput.trim() || "Cancelled by seller/admin"
+      );
+      toast.success(
+        res?.data?.orderStatus === "refunded"
+          ? "Order cancelled, Shiprocket pickup stopped & Razorpay refund issued! ✓"
+          : "Order cancelled & Shiprocket pickup stopped! ✓"
+      );
+      setPendingCancel(null);
+      loadOrders();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not cancel order");
+    } finally {
+      setIsConfirming(false);
     }
   };
 
@@ -131,6 +169,62 @@ const AdminOrdersPage = () => {
         </div>
       </Modal>
 
+      {/* ── Cancel & Auto-Refund confirmation modal ── */}
+      <Modal
+        isOpen={!!pendingCancel}
+        onClose={() => !isConfirming && setPendingCancel(null)}
+        title="Cancel Order & Stop Shipment?"
+        size="sm"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 dark:border-red-900/50 dark:bg-red-950/30">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
+            <p className="text-xs text-red-900 dark:text-red-200 leading-relaxed">
+              This will immediately <strong>cancel the Shiprocket AWB &amp; pickup</strong>, restore product inventory, void seller payout, and{" "}
+              <strong>automatically refund 100% via Razorpay</strong> if the order was paid online.
+            </p>
+          </div>
+
+          {pendingCancel && (
+            <div className="rounded-lg border border-hairline bg-[var(--bg-subtle)] px-4 py-2.5 dark:border-hairline-dark text-xs">
+              <p className="font-semibold text-sm">Order {pendingCancel.order.orderNumber}</p>
+              <p className="text-stone mt-0.5">
+                Total: {formatCurrency(pendingCancel.order.totalPrice)} ·{" "}
+                {pendingCancel.order.paymentMethod === "cod" ? "COD" : "Online Paid (Razorpay)"}
+              </p>
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-stone">Cancellation Reason (sent to customer)</label>
+            <input
+              type="text"
+              value={cancelReasonInput}
+              onChange={(e) => setCancelReasonInput(e.target.value)}
+              placeholder="e.g. Out of stock / Unable to fulfill"
+              className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setPendingCancel(null)}
+              disabled={isConfirming}
+            >
+              Keep Order
+            </Button>
+            <Button
+              variant="danger"
+              isLoading={isConfirming}
+              onClick={handleConfirmCancelOrder}
+            >
+              Confirm Cancel &amp; Refund
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -167,6 +261,7 @@ const AdminOrdersPage = () => {
                 <tbody>
                   {orders.map((order) => {
                   const isDelivered = order.orderStatus === "delivered";
+                  const isLockedTerminal = ["delivered", "cancelled", "refunded"].includes(order.orderStatus);
                   return (
                     <tr key={order._id} className="border-b border-hairline last:border-0 dark:border-hairline-dark">
                       <td className="px-4 sm:px-5 py-4 font-medium whitespace-nowrap">
@@ -196,8 +291,9 @@ const AdminOrdersPage = () => {
                         <div className="flex flex-col gap-2">
                           <select
                             value={order.orderStatus}
+                            disabled={isLockedTerminal}
                             onChange={(e) => handleStatusChange(order._id, e.target.value, order)}
-                            className="rounded-full border border-ink/12 bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
+                            className="rounded-full border border-ink/12 bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
                           >
                             {getAvailableStatuses(order.orderStatus).map((s) => (
                               <option
@@ -210,22 +306,32 @@ const AdminOrdersPage = () => {
                             ))}
                           </select>
 
-                          {/* Delivered lock indicator */}
+                          {/* Terminal lock indicator */}
                           {isDelivered && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                               ✓ Delivered &amp; Locked
                             </span>
                           )}
+                          {order.orderStatus === "cancelled" && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                              ✕ Cancelled &amp; Locked
+                            </span>
+                          )}
+                          {order.orderStatus === "refunded" && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              ↩ Refunded &amp; Locked
+                            </span>
+                          )}
 
                           {/* Tracking number */}
-                          {order.trackingNumber && (
+                          {order.trackingNumber && !["cancelled", "refunded"].includes(order.orderStatus) && (
                             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
                               <span>{order.shippingPlatformLabel || "AWB"}:</span>
                               <span className="font-mono">{order.trackingNumber}</span>
                             </div>
                           )}
 
-                          {!order.trackingNumber && !isDelivered && (
+                          {!order.trackingNumber && !isLockedTerminal && (
                             <Link
                               to={`/seller/orders/${order._id}`}
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg,rgba(197,160,89,0.12))] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold hover:opacity-80 transition-opacity"

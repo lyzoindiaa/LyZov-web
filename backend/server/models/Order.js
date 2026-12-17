@@ -92,6 +92,8 @@ const orderSchema = new mongoose.Schema(
           refundId: String,
           amount: Number, // paise
           status: String,
+          method: { type: String, default: "razorpay" },
+          reference: { type: String, default: "" },
           createdAt: { type: Date, default: Date.now },
         },
       ],
@@ -181,6 +183,16 @@ const orderSchema = new mongoose.Schema(
     exchangeDetails: {
       type: mongoose.Schema.Types.Mixed,
       default: null
+    },
+    returnRejectionReason: {
+      type: String,
+      default: ""
+    },
+    returnPayoutDetails: {
+      upiId: { type: String, default: "" },
+      accountHolderName: { type: String, default: "" },
+      accountNumber: { type: String, default: "" },
+      ifscCode: { type: String, default: "" },
     }
   },
   { timestamps: true }

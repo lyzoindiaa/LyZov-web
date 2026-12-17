@@ -5,7 +5,12 @@ const { getKeyId, getWebhookSecret } = require("../config/razorpay");
 const PaymentSession = require("../models/PaymentSession");
 const PaymentEvent = require("../models/PaymentEvent");
 const Order = require("../models/Order");
-const { pickShippingAddress, assertShippingAddress } = require("../services/checkoutService");
+const SubOrder = require("../models/SubOrder");
+const Shipment = require("../models/Shipment");
+const shiprocketService = require("../services/shiprocketService");
+const { restoreStockForItems } = require("../services/stockService");
+const { handleSubOrderCancellation } = require("../services/settlementService");
+const { pickShippingAddress, assertShippingAddress, releaseCoupon } = require("../services/checkoutService");
 const {
   verifyCheckoutSignature,
   verifyWebhookSignature,
@@ -146,8 +151,14 @@ const handleRazorpayWebhook = asyncHandler(async (req, res) => {
       await PaymentEvent.create({
         eventId,
         type: eventType,
-        razorpayOrderId: event.payload?.payment?.entity?.order_id || event.payload?.order?.entity?.id || "",
-        razorpayPaymentId: event.payload?.payment?.entity?.id || "",
+        razorpayOrderId:
+          event.payload?.payment?.entity?.order_id ||
+          event.payload?.order?.entity?.id ||
+          "",
+        razorpayPaymentId:
+          event.payload?.payment?.entity?.id ||
+          event.payload?.refund?.entity?.payment_id ||
+          "",
       });
     } catch (err) {
       if (err.code === 11000) {
@@ -179,6 +190,127 @@ const handleRazorpayWebhook = asyncHandler(async (req, res) => {
       if (session && session.status === "created") {
         session.lastPaymentError = paymentEntity?.error_description || "Payment failed";
         await session.save();
+      }
+    }
+  } else if (
+    eventType === "refund.created" ||
+    eventType === "refund.processed" ||
+    eventType === "refund.failed"
+  ) {
+    const refundEntity = event.payload?.refund?.entity;
+    const rzpPaymentId = refundEntity?.payment_id;
+    const rzpRefundId = refundEntity?.id;
+
+    if (rzpPaymentId && rzpRefundId) {
+      const order = await Order.findOne({ "payment.razorpayPaymentId": rzpPaymentId });
+      if (order) {
+        if (!order.payment) order.payment = {};
+        if (!Array.isArray(order.payment.refunds)) order.payment.refunds = [];
+        if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+
+        const nextRefundStatus =
+          eventType === "refund.failed"
+            ? "failed"
+            : eventType === "refund.processed"
+            ? "processed"
+            : refundEntity.status || "pending";
+
+        const existingRefund = order.payment.refunds.find((r) => r.refundId === rzpRefundId);
+        if (existingRefund) {
+          existingRefund.status = nextRefundStatus;
+          if (refundEntity.amount) existingRefund.amount = refundEntity.amount;
+        } else {
+          order.payment.refunds.push({
+            refundId: rzpRefundId,
+            amount: refundEntity.amount || order.payment.amount || 0,
+            status: nextRefundStatus,
+            method: "razorpay",
+          });
+        }
+
+        if (eventType === "refund.failed") {
+          order.paymentStatus = "refund_pending";
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Razorpay refund ${rzpRefundId} failed — manual review required.`,
+          });
+          await order.save();
+        } else if (eventType === "refund.processed" || nextRefundStatus === "processed") {
+          const totalOrderPaise =
+            order.payment.amount || Math.round((Number(order.totalPrice) || 0) * 100);
+          const totalRefundedPaise = order.payment.refunds
+            .filter((r) => r.status !== "failed")
+            .reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+          const isFullRefund = totalOrderPaise > 0 ? totalRefundedPaise >= totalOrderPaise : true;
+
+          order.paymentStatus = isFullRefund ? "refunded" : "partially_refunded";
+
+          // If full refund was initiated directly from Razorpay Dashboard while order wasn't yet cancelled/refunded
+          if (isFullRefund && !["cancelled", "refunded"].includes(order.orderStatus)) {
+            const wasPreShip = ["pending", "processing"].includes(order.orderStatus);
+            const alreadyClaimed = Boolean(order.cancellationClaimedAt);
+
+            if (!alreadyClaimed) {
+              order.cancellationClaimedAt = new Date();
+              if (wasPreShip) {
+                const shipment = await Shipment.findOne({
+                  order: order._id,
+                  status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+                });
+                if (shipment) {
+                  if (shiprocketService.isEnabled()) {
+                    if (shipment.waybillNumber) {
+                      await shiprocketService.cancelShipmentAwbs([shipment.waybillNumber]).catch(() => {});
+                    }
+                    if (shipment.shiprocketOrderId) {
+                      await shiprocketService.cancelOrders([shipment.shiprocketOrderId]).catch(() => {});
+                    }
+                  }
+                  shipment.status = "Cancelled";
+                  await shipment.save();
+                }
+                order.trackingNumber = "";
+                order.trackingUrl = "";
+                order.shippingPlatform = "";
+                order.shippingPlatformLabel = "";
+                order.trackingAssignedAt = null;
+              }
+
+              await restoreStockForItems(order.items || []);
+              if (order.couponCode && typeof releaseCoupon === "function") {
+                await releaseCoupon(order.couponCode, order.user);
+              }
+
+              const children = (await SubOrder.find({ parentOrder: order._id })) || [];
+              for (const child of children) {
+                child.orderStatus = "refunded";
+                child.paymentStatus = "refunded";
+                if (wasPreShip) {
+                  child.trackingNumber = "";
+                  child.trackingUrl = "";
+                  child.shippingPlatform = "";
+                  child.shippingPlatformLabel = "";
+                  child.trackingAssignedAt = null;
+                }
+                await handleSubOrderCancellation({
+                  subOrder: child,
+                  reason: `Refunded via Razorpay (${rzpRefundId})`,
+                });
+                await child.save();
+              }
+            }
+
+            order.orderStatus = "refunded";
+            order.statusHistory.push({
+              status: "refunded",
+              note: `Razorpay refund ${rzpRefundId} processed.`,
+            });
+          }
+
+          await order.save();
+        } else {
+          await order.save();
+        }
       }
     }
   }

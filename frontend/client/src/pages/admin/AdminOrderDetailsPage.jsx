@@ -24,18 +24,18 @@ const EMAIL_TEMPLATES = [
 
 /**
  * Fulfillment statuses only move forward (e.g. processing cannot go back to pending).
+ * Terminal states (delivered, cancelled, refunded) are locked.
  */
 function getAvailableStatuses(currentStatus) {
-  if (currentStatus === "delivered") {
-    return ["delivered", "cancelled", "refunded"];
+  if (["delivered", "cancelled", "refunded"].includes(currentStatus)) {
+    return [currentStatus];
   }
-  if (["cancelled", "refunded"].includes(currentStatus)) {
-    return ALL_STATUS_OPTIONS;
+  if (currentStatus === "shipped") {
+    return ["shipped", "delivered"];
   }
   const idx = FORWARD_STATUSES.indexOf(currentStatus);
-  if (idx === -1) return ALL_STATUS_OPTIONS;
-  const forward = FORWARD_STATUSES.slice(idx);
-  return [...new Set([...forward, "cancelled", "refunded"])];
+  if (idx === -1) return [currentStatus];
+  return [...FORWARD_STATUSES.slice(idx), "cancelled"];
 }
 
 const AdminOrderDetailsPage = () => {
@@ -49,8 +49,14 @@ const AdminOrderDetailsPage = () => {
   const [isProcessingExchange, setIsProcessingExchange] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
-  // Delivered confirmation modal
+  // Delivered, Cancel & Return Refund confirmation modals
   const [showDeliveredModal, setShowDeliveredModal] = useState(false);
+  const [showCancelOrderModal, setShowCancelOrderModal] = useState(false);
+  const [adminCancelReason, setAdminCancelReason] = useState("Out of stock / Unable to fulfill");
+  const [isCancellingOrder, setIsCancellingOrder] = useState(false);
+  const [showRefundReturnModal, setShowRefundReturnModal] = useState(false);
+  const [refundReferenceInput, setRefundReferenceInput] = useState("");
+  const [refundNoteInput, setRefundNoteInput] = useState("Return received & verified at warehouse");
 
   // Manual shipment state (Platform, AWB, Tracking Link, Email Template, Subject, Body)
   const [selectedPlatform, setSelectedPlatform] = useState("shiprocket");
@@ -322,12 +328,38 @@ const AdminOrderDetailsPage = () => {
       setShowDeliveredModal(true);
       return;
     }
+    if (newStatus === "cancelled") {
+      setAdminCancelReason("Out of stock / Unable to fulfill");
+      setShowCancelOrderModal(true);
+      return;
+    }
     updateOrder({ status: newStatus }, "Order status updated");
   };
 
   const handleConfirmDelivered = async () => {
     await updateOrder({ status: "delivered" }, "Order marked as delivered ✓");
     setShowDeliveredModal(false);
+  };
+
+  const handleConfirmAdminCancel = async () => {
+    try {
+      setIsCancellingOrder(true);
+      const res = await orderService.adminCancelOrder(
+        orderId,
+        adminCancelReason.trim() || "Cancelled by seller/admin"
+      );
+      toast.success(
+        res?.data?.orderStatus === "refunded"
+          ? "Order cancelled, Shiprocket pickup stopped & Razorpay refund issued! ✓"
+          : "Order cancelled & Shiprocket pickup stopped! ✓"
+      );
+      setShowCancelOrderModal(false);
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to cancel order");
+    } finally {
+      setIsCancellingOrder(false);
+    }
   };
 
   const handleCheckRates = async () => {
@@ -496,13 +528,25 @@ const AdminOrderDetailsPage = () => {
     }
   };
 
+  const handleOpenReturnRefundModal = () => {
+    setRefundReferenceInput("");
+    setRefundNoteInput("Return received & verified at warehouse");
+    setShowRefundReturnModal(true);
+  };
+
   const handleCompleteReturnRefund = async () => {
+    if (order?.paymentMethod === "cod" && !refundReferenceInput.trim()) {
+      toast.error("Please enter the UPI or Bank UTR reference number for this COD refund.");
+      return;
+    }
     try {
       setIsRefundingReturn(true);
       await orderService.completeReturnRefund(orderId, {
-        note: "Return received & verified — refund issued",
+        refundReference: refundReferenceInput.trim() || undefined,
+        note: refundNoteInput.trim() || "Return received & verified — refund issued",
       });
       toast.success("Return completed, stock restored & refund issued! ✓");
+      setShowRefundReturnModal(false);
       loadOrder();
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to complete return refund");
@@ -549,6 +593,7 @@ const AdminOrderDetailsPage = () => {
   if (!order) return null;
 
   const isDelivered = order.orderStatus === "delivered";
+  const isLockedTerminal = ["delivered", "cancelled", "refunded"].includes(order.orderStatus);
 
   return (
     <>
@@ -639,6 +684,151 @@ const AdminOrderDetailsPage = () => {
         </div>
       </Modal>
 
+      {/* ── Cancel Order & Auto-Refund Modal ── */}
+      <Modal
+        isOpen={showCancelOrderModal}
+        onClose={() => !isCancellingOrder && setShowCancelOrderModal(false)}
+        title="Cancel Order & Stop Shipment?"
+        size="sm"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 dark:border-red-900/50 dark:bg-red-950/30">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
+            <p className="text-xs text-red-900 dark:text-red-200 leading-relaxed">
+              This will immediately <strong>cancel the Shiprocket AWB &amp; pickup</strong>, restore product stock, unlock any used coupon, void seller payout, and{" "}
+              {order.paymentMethod === "razorpay" && order.isPaid ? (
+                <strong>automatically refund {formatCurrency(order.totalPrice)} via Razorpay</strong>
+              ) : (
+                <strong>mark this COD order as cancelled</strong>
+              )}
+              .
+            </p>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-stone">Cancellation Reason (sent to customer)</label>
+            <input
+              type="text"
+              value={adminCancelReason}
+              onChange={(e) => setAdminCancelReason(e.target.value)}
+              placeholder="e.g. Out of stock / Quality check failed"
+              className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setShowCancelOrderModal(false)}
+              disabled={isCancellingOrder}
+            >
+              Keep Order
+            </Button>
+            <Button
+              variant="danger"
+              isLoading={isCancellingOrder}
+              onClick={handleConfirmAdminCancel}
+            >
+              Confirm Cancel{order.paymentMethod === "razorpay" && order.isPaid ? " & Refund" : ""}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ── Complete Return & Issue Refund Modal ── */}
+      <Modal
+        isOpen={showRefundReturnModal}
+        onClose={() => !isRefundingReturn && setShowRefundReturnModal(false)}
+        title="Complete Return & Issue Refund"
+        size="md"
+      >
+        <div className="flex flex-col gap-4">
+          {order.paymentMethod === "cod" ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200 flex flex-col gap-2">
+              <p className="font-bold text-sm">
+                Cash on Delivery Return — Transfer {formatCurrency(order.totalPrice)} to Customer
+              </p>
+              {order.returnPayoutDetails?.upiId ? (
+                <p>
+                  Customer UPI ID:{" "}
+                  <span className="font-mono font-bold text-sm bg-white/80 dark:bg-stone-900 px-2 py-0.5 rounded">
+                    {order.returnPayoutDetails.upiId}
+                  </span>
+                </p>
+              ) : order.returnPayoutDetails?.accountNumber ? (
+                <div className="flex flex-col gap-0.5">
+                  <p>
+                    Account Holder: <strong>{order.returnPayoutDetails.accountHolderName}</strong>
+                  </p>
+                  <p>
+                    Account No: <span className="font-mono font-bold">{order.returnPayoutDetails.accountNumber}</span> · IFSC:{" "}
+                    <span className="font-mono font-bold">{order.returnPayoutDetails.ifscCode}</span>
+                  </p>
+                </div>
+              ) : (
+                <p className="italic">
+                  No UPI/Bank details stored on order — verify destination with customer ({order.shippingAddress?.phone}) before transferring.
+                </p>
+              )}
+              <p className="text-[11px] opacity-85">
+                Transfer the refund via UPI/NEFT first, then paste the 12-digit UTR / transaction reference below.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+              This order was paid online via <strong>Razorpay</strong>. Confirming below will{" "}
+              <strong>automatically trigger a {formatCurrency(order.totalPrice)} Razorpay refund</strong> back to the customer&apos;s original payment method, restore item inventory, and void seller payout.
+            </div>
+          )}
+
+          {order.paymentMethod === "cod" && (
+            <div>
+              <label className="text-xs font-semibold text-stone">
+                UPI / Bank UTR Reference Number <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={refundReferenceInput}
+                onChange={(e) => setRefundReferenceInput(e.target.value)}
+                placeholder="e.g. 435219874512 (UTR / UPI Ref)"
+                className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm font-mono text-[var(--ink)] outline-none"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-stone">Inspection / Refund Note</label>
+            <input
+              type="text"
+              value={refundNoteInput}
+              onChange={(e) => setRefundNoteInput(e.target.value)}
+              placeholder="e.g. Return received & verified at warehouse"
+              className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setShowRefundReturnModal(false)}
+              disabled={isRefundingReturn}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isRefundingReturn}
+              onClick={handleCompleteReturnRefund}
+            >
+              {order.paymentMethod === "cod"
+                ? "Save UTR & Mark Refunded"
+                : `Issue ${formatCurrency(order.totalPrice)} Razorpay Refund`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <div className="flex flex-col gap-6">
         {/* Page header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -662,17 +852,27 @@ const AdminOrderDetailsPage = () => {
                   <Lock size={11} /> Delivered &amp; Locked
                 </span>
               )}
+              {order.orderStatus === "cancelled" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                  <Lock size={11} /> Cancelled &amp; Locked
+                </span>
+              )}
+              {order.orderStatus === "refunded" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                  <Lock size={11} /> Refunded &amp; Locked
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-stone">Placed on {formatDateTime(order.createdAt)}</p>
           </div>
 
-          {/* Status selector + WhatsApp button */}
+          {/* Status selector + Cancel + WhatsApp button */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={order.orderStatus}
-              disabled={isUpdatingStatus}
+              disabled={isUpdatingStatus || isLockedTerminal}
               onChange={(e) => handleStatusSelectChange(e.target.value)}
-              className="rounded-lg border border-ink/12 bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
+              className="rounded-lg border border-ink/12 bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
             >
               {getAvailableStatuses(order.orderStatus).map((s) => (
                 <option
@@ -684,6 +884,19 @@ const AdminOrderDetailsPage = () => {
                 </option>
               ))}
             </select>
+
+            {["pending", "processing"].includes(order.orderStatus) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminCancelReason("Out of stock / Unable to fulfill");
+                  setShowCancelOrderModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+              >
+                Cancel Order{order.paymentMethod === "razorpay" && order.isPaid ? " & Refund" : ""}
+              </button>
+            )}
 
             {/* 1-click WhatsApp update button — free, opens WhatsApp with pre-filled message */}
             <a
@@ -723,6 +936,25 @@ const AdminOrderDetailsPage = () => {
                       </strong>
                     </p>
                   )}
+                  {!order.isExchange &&
+                    order.paymentMethod === "cod" &&
+                    (order.returnPayoutDetails?.upiId || order.returnPayoutDetails?.accountNumber) && (
+                      <p className="mt-1 text-xs text-amber-950 dark:text-amber-100">
+                        COD Refund To:{" "}
+                        {order.returnPayoutDetails.upiId ? (
+                          <span className="font-mono font-bold">UPI {order.returnPayoutDetails.upiId}</span>
+                        ) : (
+                          <span className="font-mono font-bold">
+                            {order.returnPayoutDetails.accountHolderName} · A/C {order.returnPayoutDetails.accountNumber} · IFSC {order.returnPayoutDetails.ifscCode}
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  {order.returnRejectionReason && order.returnStatus === "Rejected" && (
+                    <p className="mt-0.5 text-xs text-red-700 dark:text-red-300">
+                      Declined Reason: <strong>{order.returnRejectionReason}</strong>
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -752,7 +984,7 @@ const AdminOrderDetailsPage = () => {
                     <button
                       type="button"
                       disabled={isRefundingReturn}
-                      onClick={handleCompleteReturnRefund}
+                      onClick={handleOpenReturnRefundModal}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                     >
                       <CheckCircle size={14} />
@@ -1448,9 +1680,35 @@ const AdminOrderDetailsPage = () => {
                 <div className="flex justify-between text-stone">
                   <span>Payment</span>
                   <span className="capitalize">
-                    {order.paymentMethod} · {order.paymentResult?.currency?.toUpperCase() || "INR"}
+                    {order.paymentMethod} · {order.payment?.currency || order.paymentResult?.currency?.toUpperCase() || "INR"}
                   </span>
                 </div>
+                <div className="flex justify-between text-stone">
+                  <span>Payment Status</span>
+                  <span className="font-semibold capitalize">
+                    {order.paymentStatus || (order.isPaid ? "captured" : "pending")}
+                  </span>
+                </div>
+                {order.cancelReason && (
+                  <div className="flex justify-between gap-4 text-red-600 dark:text-red-400 text-xs">
+                    <span>Cancel Reason</span>
+                    <span className="text-right font-medium">{order.cancelReason}</span>
+                  </div>
+                )}
+                {Array.isArray(order.payment?.refunds) &&
+                  order.payment.refunds.map((rf, idx) => (
+                    <div
+                      key={rf.refundId || idx}
+                      className="flex justify-between gap-3 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 px-2.5 py-1.5 text-xs text-emerald-800 dark:text-emerald-200"
+                    >
+                      <span>
+                        Refund ({rf.method === "manual_cod" ? "COD UTR" : "Razorpay"} · {rf.status || "processed"})
+                      </span>
+                      <span className="font-mono font-bold">
+                        {rf.refundId} · {formatCurrency((rf.amount || 0) / 100)}
+                      </span>
+                    </div>
+                  ))}
                 <div className="flex justify-between gap-4 text-stone">
                   <span>Items</span>
                   <span className="tabular-nums whitespace-nowrap">{formatCurrency(order.itemsPrice)}</span>
