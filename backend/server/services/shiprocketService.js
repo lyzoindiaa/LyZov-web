@@ -231,7 +231,7 @@ class ShiprocketService {
       }
     }
 
-    if (response.status === 401 && auth && retryOn401) {
+    if ((response.status === 401 || response.status === 498) && auth && retryOn401) {
       await this.clearTokenCache();
       await this.authenticate(true);
       return this._request(method, endpointPath, { params, body, auth, retryOn401: false });
