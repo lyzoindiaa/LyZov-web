@@ -38,8 +38,8 @@ const ProductCard = ({ product }) => {
     product.discountPrice > 0
       ? Math.round(((product.price - product.discountPrice) / product.price) * 100)
       : 0;
-  const rating = product.ratingsAverage || product.rating || 4.5;
-  const reviewCount = product.ratingsQuantity || product.reviewCount || 0;
+  const rating = Number(product.ratingsAverage ?? product.rating ?? 0);
+  const reviewCount = Number(product.ratingsCount ?? product.ratingsQuantity ?? product.reviewCount ?? 0);
   const isOutOfStock = product.stock === 0;
 
   const handleWishlistClick = (e) => {
@@ -149,11 +149,17 @@ const ProductCard = ({ product }) => {
         </h3>
 
         <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-          <span className="text-amber-500">★</span>
-          <span className="font-semibold text-slate-700 dark:text-slate-300">
-            {Number(rating).toFixed(1)}
-          </span>
-          {reviewCount > 0 && <span>({reviewCount})</span>}
+          {rating > 0 ? (
+            <>
+              <span className="text-amber-500">★</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                {rating.toFixed(1)}
+              </span>
+              {reviewCount > 0 && <span>({reviewCount})</span>}
+            </>
+          ) : (
+            <span className="text-slate-400 dark:text-slate-500">No reviews yet</span>
+          )}
         </div>
       </div>
 

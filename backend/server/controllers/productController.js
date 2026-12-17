@@ -148,7 +148,7 @@ const getProductBySlug = asyncHandler(async (req, res) => {
         isActive: { $ne: false },
       })
         .limit(8)
-        .select("title slug price discountPrice images ratingsAverage");
+        .select("title slug price discountPrice images ratingsAverage ratingsCount");
 
       return sendSuccess(res, 200, "Product relocated (301)", {
         product: historicalProduct,
@@ -169,7 +169,7 @@ const getProductBySlug = asyncHandler(async (req, res) => {
     isActive: { $ne: false },
   })
     .limit(8)
-    .select("title slug price discountPrice images ratingsAverage");
+    .select("title slug price discountPrice images ratingsAverage ratingsCount");
 
   return sendSuccess(res, 200, "Product fetched successfully", { product, relatedProducts });
 });
