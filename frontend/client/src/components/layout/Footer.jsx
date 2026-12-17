@@ -1,15 +1,24 @@
 import { Link } from "react-router-dom";
-import { Facebook, Instagram, Twitter, Youtube, ShieldCheck, Truck, RotateCcw } from "lucide-react";
-import Logo from "../ui/Logo";
+import {
+  Facebook,
+  Instagram,
+  Twitter,
+  Youtube,
+  Truck,
+  Award,
+  Headphones,
+} from "lucide-react";
+import darkLogoWebp from "../../assets/lyzov-logo-dark.webp";
+import darkLogoPng from "../../assets/lyzov-logo-dark.png";
 
 const footerColumns = [
   {
     title: "Explore",
     links: [
       { label: "All Products", to: "/shop" },
-      { label: "Featured Collection", to: "/shop?sort=popular" },
+      { label: "Deals of the Day", to: "/shop?sort=popular" },
       { label: "New Arrivals", to: "/shop?sort=newest" },
-      { label: "Top Rated", to: "/shop?sort=rating" },
+      { label: "Top Rated", to: "/shop?sort=rating-desc" },
     ],
   },
   {
@@ -19,7 +28,7 @@ const footerColumns = [
       { label: "Track Your Order", to: "/track" },
       { label: "Shipping Policy", to: "/policies/shipping-delivery-policy" },
       { label: "7-Day Replacement", to: "/policies/return-exchange-policy" },
-      { label: "Contact & Concierge", to: "/contact" },
+      { label: "Customer Care", to: "/contact" },
     ],
   },
   {
@@ -38,168 +47,123 @@ const footerColumns = [
       { label: "My Orders", to: "/dashboard/orders" },
       { label: "Wishlist", to: "/dashboard/wishlist" },
       { label: "Saved Addresses", to: "/dashboard/addresses" },
-      // [SINGLE-SELLER MODE] { label: "Sell on LyZov", to: "/seller/register" },
+      { label: "Track Order", to: "/track" },
     ],
   },
 ];
 
-
-
 const Footer = () => {
   return (
-    <footer style={{ borderTop: "2px solid var(--accent)", backgroundColor: "var(--bg-subtle)", position: "relative" }}>
-      {/* ── Value Props Banner ── */}
-      <div style={{ borderBottom: "1px solid var(--border)", backgroundColor: "var(--surface)" }}>
-        <div className="container-page py-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Link to="/policies/shipping-delivery-policy" className="flex items-center gap-3 group text-left hover:opacity-90 transition-opacity">
-              <div
-                style={{
-                  width: "2.5rem",
-                  height: "2.5rem",
-                  borderRadius: "9999px",
-                  backgroundColor: "var(--accent-bg)",
-                  color: "var(--accent)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <Truck size={18} />
-              </div>
-              <div>
-                <p style={{ fontSize: "0.875rem", fontWeight: 700, color: "var(--ink)" }}>Fast Pan-India Delivery</p>
-                <p style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}>Secure, insured shipping on every order</p>
-              </div>
+    <footer className="w-full relative">
+      {/* ── Warm Pale-Yellow Trust Strip (Matches Desktop Screenshot) ── */}
+      <div className="bg-[#FFF8D6] dark:bg-[#1E1930] border-y border-[#F3E5A6] dark:border-purple-900/50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5">
+          <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-12 text-xs sm:text-sm font-bold text-slate-800 dark:text-amber-100">
+            <Link
+              to="/policies/shipping-delivery-policy"
+              className="inline-flex items-center gap-2 text-inherit no-underline hover:text-[#5B2D90] dark:hover:text-amber-300 transition-colors"
+            >
+              <Truck size={16} className="text-[#5B2D90] dark:text-amber-400" />
+              <span>Fast &amp; Reliable Delivery</span>
             </Link>
-
-            <div className="flex items-center gap-3">
-              <div
-                style={{
-                  width: "2.5rem",
-                  height: "2.5rem",
-                  borderRadius: "9999px",
-                  backgroundColor: "var(--green-bg)",
-                  color: "var(--green)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <ShieldCheck size={18} />
-              </div>
-              <div>
-                <p style={{ fontSize: "0.875rem", fontWeight: 700, color: "var(--ink)" }}>Quality You Can Trust</p>
-                <p style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}>Handpicked products, inspected before dispatch</p>
-              </div>
+            <div className="inline-flex items-center gap-2">
+              <Award size={16} className="text-[#5B2D90] dark:text-amber-400" />
+              <span>Top Quality Products</span>
             </div>
-
-            <Link to="/policies/return-exchange-policy" className="flex items-center gap-3 group text-left hover:opacity-90 transition-opacity">
-              <div
-                style={{
-                  width: "2.5rem",
-                  height: "2.5rem",
-                  borderRadius: "9999px",
-                  backgroundColor: "var(--blue-bg)",
-                  color: "var(--blue)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <RotateCcw size={18} />
-              </div>
-              <div>
-                <p style={{ fontSize: "0.875rem", fontWeight: 700, color: "var(--ink)" }}>7-Day Easy Replacement</p>
-                <p style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}>Simple returns if something&apos;s not right</p>
-              </div>
+            <Link
+              to="/contact"
+              className="inline-flex items-center gap-2 text-inherit no-underline hover:text-[#5B2D90] dark:hover:text-amber-300 transition-colors"
+            >
+              <Headphones size={16} className="text-[#5B2D90] dark:text-amber-400" />
+              <span>24/7 Support</span>
             </Link>
           </div>
         </div>
       </div>
 
-      {/* ── Main Links ── */}
-      <div className="container-page" style={{ paddingTop: "3.5rem", paddingBottom: "3rem" }}>
-        <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 md:grid-cols-6 lg:gap-10">
-          {/* Brand column */}
-          <div className="sm:col-span-2 md:col-span-2 lg:col-span-2" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-            <p style={{ maxWidth: "24rem", fontSize: "0.875rem", color: "var(--ink-muted)", lineHeight: 1.7 }}>
-              Discover a wide selection of curated, quality-checked products on LyZov. Enjoy secure online shopping, direct pricing, and safe Pan-India delivery.
-            </p>
-            <div style={{ display: "flex", gap: "0.625rem", paddingTop: "0.5rem" }}>
-              {[
-                { Icon: Facebook, url: "https://www.facebook.com/LyZov/", label: "Facebook" },
-                { Icon: Instagram, url: "https://www.instagram.com/lyzovindia/", label: "Instagram" },
-                { Icon: Youtube, url: "https://www.youtube.com/@lyzovindia", label: "YouTube" },
-                { Icon: Twitter, url: "https://x.com/LyZovIndia", label: "X" },
-              ].map(({ Icon, url, label }) => (
-                <a
-                  key={label}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="social-icon"
-                  aria-label={label}
-                >
-                  <Icon size={15} />
-                </a>
-              ))}
-            </div>
-          </div>
+      {/* ── Deep Royal Purple Footer (Matches Desktop Screenshot) ── */}
+      <div className="bg-[#5B2D90] dark:bg-[#231438] text-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-12">
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 md:grid-cols-6 lg:gap-10">
+            {/* Brand Column */}
+            <div className="sm:col-span-2 flex flex-col gap-3.5">
+              <Link to="/" aria-label="LyZov Home" className="inline-flex items-center no-underline w-fit">
+                <picture>
+                  <source srcSet={darkLogoWebp} type="image/webp" />
+                  <img
+                    src={darkLogoPng}
+                    alt="LyZov — Trust · Quality · Value"
+                    className="h-11 w-auto object-contain block"
+                  />
+                </picture>
+              </Link>
 
-          {/* Link columns */}
-          {footerColumns.map((col) => (
-            <div key={col.title}>
-              <h3
-                style={{
-                  fontSize: "0.75rem",
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.08em",
-                  color: "var(--ink)",
-                  marginBottom: "1.25rem",
-                }}
-              >
-                {col.title}
-              </h3>
-              <ul style={{ display: "flex", flexDirection: "column", gap: "0.75rem", listStyle: "none", padding: 0, margin: 0 }}>
-                {col.links.map((link) => (
-                  <li key={link.label}>
-                    <Link to={link.to} className="footer-link">
-                      {link.label}
-                    </Link>
-                  </li>
+              <p className="max-w-sm text-xs sm:text-sm text-purple-100/85 leading-relaxed m-0">
+                Everything you love, now on LyZov. Discover curated, quality-checked products at direct pricing with safe Pan-India delivery and Cash on Delivery.
+              </p>
+
+              <div className="flex gap-2.5 pt-1">
+                {[
+                  { Icon: Facebook, url: "https://www.facebook.com/LyZov/", label: "Facebook" },
+                  { Icon: Instagram, url: "https://www.instagram.com/lyzovindia/", label: "Instagram" },
+                  { Icon: Youtube, url: "https://www.youtube.com/@lyzovindia", label: "YouTube" },
+                  { Icon: Twitter, url: "https://x.com/LyZovIndia", label: "X" },
+                ].map(({ Icon, url, label }) => (
+                  <a
+                    key={label}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={label}
+                    className="w-8 h-8 rounded-full border border-white/25 bg-white/10 hover:bg-[#FACC15] hover:text-[#5B2D90] hover:border-[#FACC15] text-white flex items-center justify-center transition-colors"
+                  >
+                    <Icon size={14} />
+                  </a>
                 ))}
-              </ul>
+              </div>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* ── Bottom Bar ── */}
-      <div style={{ borderTop: "1px solid var(--border)", backgroundColor: "var(--bg)", padding: "1.25rem 0" }}>
-        <div
-          className="container-page"
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "0.75rem",
-            fontSize: "0.75rem",
-            color: "var(--ink-subtle)",
-          }}
-        >
-          <p>© {new Date().getFullYear()} LyZov. All rights reserved.</p>
-          <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>
-            <Link to="/policies/privacy-policy" className="nav-link" style={{ fontSize: "0.75rem" }}>Privacy Policy</Link>
-            <Link to="/policies/terms-and-conditions" className="nav-link" style={{ fontSize: "0.75rem" }}>Terms &amp; Conditions</Link>
-            <Link to="/policies/return-exchange-policy" className="nav-link" style={{ fontSize: "0.75rem" }}>Return &amp; Exchange</Link>
-            <Link to="/policies/refund-cancellation-policy" className="nav-link" style={{ fontSize: "0.75rem" }}>Refunds</Link>
-            <Link to="/policies/shipping-delivery-policy" className="nav-link" style={{ fontSize: "0.75rem" }}>Shipping</Link>
+            {/* Link Columns */}
+            {footerColumns.map((col) => (
+              <div key={col.title}>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#FDE047] mb-4">
+                  {col.title}
+                </h3>
+                <ul className="flex flex-col gap-2.5 list-none p-0 m-0">
+                  {col.links.map((link) => (
+                    <li key={link.label}>
+                      <Link
+                        to={link.to}
+                        className="text-xs text-purple-100/85 hover:text-white no-underline transition-colors"
+                      >
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* ── Bottom Copyright Bar ── */}
+        <div className="border-t border-white/15 bg-[#4A2376] dark:bg-[#1A0E2B]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-purple-200/80">
+            <p className="m-0">© {new Date().getFullYear()} LyZov. All rights reserved.</p>
+            <div className="flex flex-wrap gap-4">
+              <Link to="/policies/privacy-policy" className="text-purple-200/85 hover:text-white no-underline">
+                Privacy Policy
+              </Link>
+              <Link to="/policies/terms-and-conditions" className="text-purple-200/85 hover:text-white no-underline">
+                Terms &amp; Conditions
+              </Link>
+              <Link to="/policies/return-exchange-policy" className="text-purple-200/85 hover:text-white no-underline">
+                Return &amp; Exchange
+              </Link>
+              <Link to="/policies/shipping-delivery-policy" className="text-purple-200/85 hover:text-white no-underline">
+                Shipping
+              </Link>
+            </div>
           </div>
         </div>
       </div>

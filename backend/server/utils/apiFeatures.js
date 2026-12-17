@@ -71,17 +71,32 @@ class ApiFeatures {
     }
 
     if (queryObj.minPrice || queryObj.maxPrice) {
-      const priceFilter = {};
+      const effectivePriceExpr = {
+        $cond: [
+          { $and: [{ $ne: ["$discountPrice", null] }, { $gt: ["$discountPrice", 0] }] },
+          "$discountPrice",
+          "$price",
+        ],
+      };
+      const exprConditions = [];
       if (queryObj.minPrice !== undefined && queryObj.minPrice !== "") {
-        priceFilter.$gte = Number(queryObj.minPrice);
+        const minNum = Number(queryObj.minPrice);
+        if (!Number.isNaN(minNum)) {
+          exprConditions.push({ $gte: [effectivePriceExpr, minNum] });
+        }
       }
       if (queryObj.maxPrice !== undefined && queryObj.maxPrice !== "") {
-        priceFilter.$lte = Number(queryObj.maxPrice);
+        const maxNum = Number(queryObj.maxPrice);
+        if (!Number.isNaN(maxNum)) {
+          exprConditions.push({ $lte: [effectivePriceExpr, maxNum] });
+        }
       }
       delete queryObj.minPrice;
       delete queryObj.maxPrice;
-      if (Object.keys(priceFilter).length > 0) {
-        this.query = this.query.find({ price: priceFilter });
+      if (exprConditions.length > 0) {
+        this.query = this.query.find({
+          $expr: exprConditions.length === 1 ? exprConditions[0] : { $and: exprConditions },
+        });
       }
     }
 

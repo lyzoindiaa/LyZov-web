@@ -1,23 +1,19 @@
 import { Suspense } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet } from "react-router-dom";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
 import MiniCart from "./MiniCart";
-import CollectionHero from "./CollectionHero";
 import AboutLyZov from "./About";
 import DevelopmentBanner from "./DevelopmentBanner";
+import MobileBottomNav from "./MobileBottomNav";
 import { OutletContentSkeleton } from "../skeletons/Skeletons";
 
 const PublicLayout = () => {
-  const { pathname } = useLocation();
-  const showCollectionHero = pathname === "/";
-
   return (
-    <div className="page-shell flex min-h-screen flex-col">
+    <div className="page-shell flex min-h-screen flex-col pb-14 md:pb-0">
       <DevelopmentBanner />
       <Navbar />
       <MiniCart />
-      {showCollectionHero && <CollectionHero />}
       <main className="flex-1 min-w-0">
         <Suspense fallback={<OutletContentSkeleton variant="storefront" />}>
           <Outlet />
@@ -25,6 +21,7 @@ const PublicLayout = () => {
       </main>
       <AboutLyZov />
       <Footer />
+      <MobileBottomNav />
     </div>
   );
 };
