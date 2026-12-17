@@ -52,8 +52,12 @@ class ShiprocketService {
     );
   }
 
+  isAutoShipEnabled() {
+    return String(process.env.SHIPROCKET_AUTO_SHIP ?? "true").toLowerCase() !== "false";
+  }
+
   isAutoPickupEnabled() {
-    return String(process.env.SHIPROCKET_AUTO_PICKUP || "").toLowerCase() === "true";
+    return String(process.env.SHIPROCKET_AUTO_PICKUP ?? "true").toLowerCase() !== "false";
   }
 
   async clearTokenCache() {
@@ -336,8 +340,23 @@ class ShiprocketService {
   formatOrderDate(dateInput) {
     const d = dateInput ? new Date(dateInput) : new Date();
     const valid = Number.isNaN(d.getTime()) ? new Date() : d;
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${valid.getFullYear()}-${pad(valid.getMonth() + 1)}-${pad(valid.getDate())} ${pad(valid.getHours())}:${pad(valid.getMinutes())}`;
+    try {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(valid);
+      const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+      const hour = map.hour === "24" ? "00" : map.hour;
+      return `${map.year}-${map.month}-${map.day} ${hour}:${map.minute}`;
+    } catch {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${valid.getFullYear()}-${pad(valid.getMonth() + 1)}-${pad(valid.getDate())} ${pad(valid.getHours())}:${pad(valid.getMinutes())}`;
+    }
   }
 
   _buildOrderItems(order, { minSellingPrice = 0 } = {}) {

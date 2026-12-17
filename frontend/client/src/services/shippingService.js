@@ -20,6 +20,11 @@ export const trackOrder = async (waybill) => {
   return res.data;
 };
 
+export const syncShipmentStatus = async (identifier) => {
+  const res = await api.post(`/shipping/sync/${encodeURIComponent(identifier)}`);
+  return res.data;
+};
+
 export const manifestOrder = async (orderId, payload = {}) => {
   const res = await api.post(`/shipping/order/${orderId}`, payload);
   return res.data;
@@ -70,6 +75,7 @@ export const shippingService = {
   checkServiceability,
   estimateRates,
   trackOrder,
+  syncShipmentStatus,
   manifestOrder,
   assignAwb,
   createReturnPickup,

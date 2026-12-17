@@ -9,6 +9,17 @@ const Notification = require("../models/Notification");
 const { emailCustomerOrderStatusUpdate } = require("../utils/orderCustomerNotifications");
 const { handleSubOrderDelivery } = require("../services/settlementService");
 
+const PRODUCT_SHIPPING_FIELDS =
+  "title slug images sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight seller";
+
+const NON_ACTIVE_SHIPMENT_STATUSES = [
+  "Cancelled",
+  "Returned",
+  "RTO",
+  "RTO Initiated",
+  "RTO Delivered",
+];
+
 const handleShiprocketError = (res, error, context = "Shiprocket request") => {
   const networkCodes = ["ECONNABORTED", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "ECONNRESET"];
 
@@ -44,9 +55,10 @@ const handleShiprocketError = (res, error, context = "Shiprocket request") => {
  * Checks RTO before Delivered so "RTO Delivered" never maps to customer "Delivered".
  */
 const normalizeShiprocketStatus = (rawStatusId, rawStatusText, fallbackStatus = "Created") => {
-  const numericId = rawStatusId !== undefined && rawStatusId !== null && rawStatusId !== ""
-    ? Number(rawStatusId)
-    : NaN;
+  const numericId =
+    rawStatusId !== undefined && rawStatusId !== null && rawStatusId !== ""
+      ? Number(rawStatusId)
+      : NaN;
 
   if (!Number.isNaN(numericId)) {
     if (numericId === 1) return "AWB Assigned";
@@ -90,6 +102,192 @@ const normalizeShiprocketStatus = (rawStatusId, rawStatusText, fallbackStatus = 
 
 exports.normalizeShiprocketStatus = normalizeShiprocketStatus;
 
+/**
+ * Resolves a Mongoose query or plain mocked object safely with optional populate calls.
+ */
+async function resolveQueryWithPopulate(queryOrDoc, populates = []) {
+  if (!queryOrDoc) return null;
+  let current = queryOrDoc;
+  if (typeof current.populate === "function") {
+    for (const [path, select] of populates) {
+      current = current.populate(path, select);
+    }
+  }
+  return await current;
+}
+
+/**
+ * Resolves either an Order._id, SubOrder._id, subOrderNumber, or orderNumber,
+ * and enforces strict tenant ownership when requestingUser.role === "seller".
+ */
+async function resolveOrderContext(idOrOrder, requestingUser = null) {
+  if (!idOrOrder) {
+    return { order: null, subOrder: null, forbidden: false };
+  }
+
+  if (typeof idOrOrder === "object" && idOrOrder._id && !mongoose.isValidObjectId(idOrOrder)) {
+    return { order: idOrOrder, subOrder: null, forbidden: false };
+  }
+
+  const cleanId = String(idOrOrder).trim();
+  let order = null;
+  let subOrder = null;
+
+  if (mongoose.isValidObjectId(cleanId)) {
+    order = await resolveQueryWithPopulate(Order.findById(cleanId), [
+      ["user", "name email phone"],
+      ["items.product", PRODUCT_SHIPPING_FIELDS],
+    ]);
+  } else {
+    order = await resolveQueryWithPopulate(Order.findOne({ orderNumber: cleanId }), [
+      ["user", "name email phone"],
+      ["items.product", PRODUCT_SHIPPING_FIELDS],
+    ]).catch(() => null);
+  }
+
+  if (!order) {
+    const subQuery = mongoose.isValidObjectId(cleanId)
+      ? { _id: cleanId }
+      : { subOrderNumber: cleanId };
+    subOrder = await resolveQueryWithPopulate(SubOrder.findOne(subQuery), [
+      ["customer", "name email phone"],
+      ["items.product", PRODUCT_SHIPPING_FIELDS],
+    ]).catch(() => null);
+
+    if (subOrder?.parentOrder) {
+      order = await resolveQueryWithPopulate(Order.findById(subOrder.parentOrder), [
+        ["user", "name email phone"],
+        ["items.product", PRODUCT_SHIPPING_FIELDS],
+      ]);
+    }
+  }
+
+  if (!order && !subOrder) {
+    return { order: null, subOrder: null, forbidden: false };
+  }
+
+  if (requestingUser && requestingUser.role === "seller") {
+    const sellerIdStr = String(requestingUser._id);
+    if (subOrder) {
+      if (String(subOrder.seller) !== sellerIdStr) {
+        return { order: null, subOrder: null, forbidden: true };
+      }
+    } else if (order) {
+      const ownedSub = await resolveQueryWithPopulate(
+        SubOrder.findOne({ parentOrder: order._id, seller: requestingUser._id }),
+        [
+          ["customer", "name email phone"],
+          ["items.product", PRODUCT_SHIPPING_FIELDS],
+        ]
+      ).catch(() => null);
+
+      if (ownedSub) {
+        subOrder = ownedSub;
+      } else {
+        const ownsDirectItem = Array.isArray(order.items) && order.items.some((item) => {
+          const itemSeller = item.seller?._id || item.seller || item.product?.seller?._id || item.product?.seller;
+          return itemSeller && String(itemSeller) === sellerIdStr;
+        });
+        if (!ownsDirectItem) {
+          return { order: null, subOrder: null, forbidden: true };
+        }
+      }
+    }
+  }
+
+  return { order, subOrder, forbidden: false };
+}
+
+exports.resolveOrderContext = resolveOrderContext;
+
+/**
+ * Enforces that a seller can only operate on shipments belonging to them.
+ */
+async function assertShipmentAccess(shipment, requestingUser) {
+  if (!shipment || !requestingUser || requestingUser.role === "admin") {
+    return true;
+  }
+  if (requestingUser.role !== "seller") {
+    return false;
+  }
+
+  const sellerIdStr = String(requestingUser._id);
+  if (shipment.vendor && String(shipment.vendor) === sellerIdStr) {
+    return true;
+  }
+
+  if (mongoose.connection?.readyState === 1 && shipment.order) {
+    const subQuery = shipment.subOrder
+      ? { $or: [{ _id: shipment.subOrder }, { parentOrder: shipment.order }], seller: requestingUser._id }
+      : { parentOrder: shipment.order, seller: requestingUser._id };
+    const ownsSubOrder = await SubOrder.exists(subQuery).catch(() => null);
+    if (ownsSubOrder) return true;
+
+    const orderDoc = await Order.findById(shipment.order).select("items.seller").lean().catch(() => null);
+    if (
+      orderDoc?.items?.some(
+        (it) => it.seller && String(it.seller) === sellerIdStr
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Resolves the seller's Shiprocket pickup location nickname and warehouse return address.
+ */
+async function resolveSellerLogisticsProfile({ order = null, subOrder = null, fallbackUser = null } = {}) {
+  const firstItemSeller = Array.isArray(order?.items)
+    ? order.items.find((i) => i.seller || i.product?.seller)
+    : null;
+  const sellerId =
+    subOrder?.seller ||
+    firstItemSeller?.seller?._id ||
+    firstItemSeller?.seller ||
+    firstItemSeller?.product?.seller?._id ||
+    firstItemSeller?.product?.seller ||
+    (fallbackUser?.role === "seller" ? fallbackUser._id : null);
+
+  let sellerDoc = null;
+  if (sellerId) {
+    try {
+      const userQuery = User.findById(sellerId);
+      if (userQuery && typeof userQuery.select === "function") {
+        const selected = userQuery.select("name email phone sellerProfile");
+        sellerDoc = typeof selected.lean === "function" ? await selected.lean() : await selected;
+      } else {
+        sellerDoc = await userQuery;
+      }
+    } catch {
+      sellerDoc = null;
+    }
+  }
+
+  const sp = sellerDoc?.sellerProfile || {};
+  const ba = sp.businessAddress || {};
+
+  const pickupLocation =
+    sp.shiprocketPickupLocation || shiprocketService.defaultPickupLocation;
+
+  const warehouseOptions = {
+    sellerBusinessName: sp.businessName || sellerDoc?.name || undefined,
+    warehouseAddressLine1: ba.addressLine1 || undefined,
+    warehouseAddressLine2: ba.addressLine2 || undefined,
+    warehouseCity: ba.city || undefined,
+    warehouseState: ba.state || undefined,
+    warehousePincode: ba.postalCode || undefined,
+    warehouseEmail: sellerDoc?.email || undefined,
+    warehousePhone: sellerDoc?.phone || undefined,
+  };
+
+  return { sellerId, sellerDoc, pickupLocation, warehouseOptions };
+}
+
+exports.resolveSellerLogisticsProfile = resolveSellerLogisticsProfile;
+
 const findShipmentByIdentifier = async (identifier) => {
   const clean = String(identifier || "").trim();
   if (!clean) return null;
@@ -100,7 +298,7 @@ const findShipmentByIdentifier = async (identifier) => {
     orConditions.push({ shiprocketShipmentId: num }, { shiprocketOrderId: num });
   }
   if (mongoose.isValidObjectId(clean)) {
-    orConditions.push({ _id: clean }, { order: clean });
+    orConditions.push({ _id: clean }, { order: clean }, { subOrder: clean });
   }
 
   return Shipment.findOne({ $or: orConditions }).sort("-createdAt");
@@ -121,18 +319,53 @@ const extractAwbData = (awbResponse) => {
   };
 };
 
-const syncOrderTrackingFromShipment = async (order, shipment, { markAsShipped = false, note } = {}) => {
+const syncOrderTrackingFromShipment = async (
+  order,
+  shipment,
+  { subOrder = null, markAsShipped = false, note } = {}
+) => {
   if (!order) return;
+
+  const trackingUrl = shipment.waybillNumber
+    ? shipment.trackingUrl ||
+      `https://shiprocket.co/tracking/${encodeURIComponent(shipment.waybillNumber)}`
+    : order.trackingUrl || "";
+  const platformLabel = shipment.courierName || "Shiprocket";
+
+  if (subOrder) {
+    if (shipment.waybillNumber) {
+      subOrder.trackingNumber = shipment.waybillNumber;
+      subOrder.trackingUrl = trackingUrl;
+      subOrder.trackingAssignedAt = subOrder.trackingAssignedAt || new Date();
+    }
+    subOrder.shippingPlatform = "shiprocket";
+    subOrder.shippingPlatformLabel = platformLabel;
+
+    if (markAsShipped && !["shipped", "delivered", "cancelled", "refunded"].includes(subOrder.orderStatus)) {
+      subOrder.orderStatus = "shipped";
+    } else if (subOrder.orderStatus === "pending") {
+      subOrder.orderStatus = "processing";
+    }
+
+    if (!Array.isArray(subOrder.statusHistory)) subOrder.statusHistory = [];
+    subOrder.statusHistory.push({
+      status: subOrder.orderStatus,
+      note:
+        note ||
+        (shipment.waybillNumber
+          ? `Manifested via Shiprocket (${platformLabel}). AWB: ${shipment.waybillNumber}`
+          : `Order created in Shiprocket (Order ID: ${shipment.shiprocketOrderId}). Pending AWB assignment.`),
+    });
+    await subOrder.save();
+  }
 
   if (shipment.waybillNumber) {
     order.trackingNumber = shipment.waybillNumber;
-    order.trackingUrl =
-      shipment.trackingUrl ||
-      `https://shiprocket.co/tracking/${encodeURIComponent(shipment.waybillNumber)}`;
+    order.trackingUrl = trackingUrl;
     order.trackingAssignedAt = order.trackingAssignedAt || new Date();
   }
   order.shippingPlatform = "shiprocket";
-  order.shippingPlatformLabel = shipment.courierName || "Shiprocket";
+  order.shippingPlatformLabel = platformLabel;
 
   if (markAsShipped && !["shipped", "delivered", "cancelled", "refunded"].includes(order.orderStatus)) {
     order.orderStatus = "shipped";
@@ -146,13 +379,13 @@ const syncOrderTrackingFromShipment = async (order, shipment, { markAsShipped = 
     note:
       note ||
       (shipment.waybillNumber
-        ? `Manifested via Shiprocket (${order.shippingPlatformLabel}). AWB: ${shipment.waybillNumber}`
+        ? `Manifested via Shiprocket (${platformLabel}). AWB: ${shipment.waybillNumber}`
         : `Order created in Shiprocket (Order ID: ${shipment.shiprocketOrderId}). Pending AWB assignment.`),
   });
 
   await order.save();
 
-  if (order.hasSubOrders && Array.isArray(order.subOrders) && order.subOrders.length === 1) {
+  if (!subOrder && order.hasSubOrders && Array.isArray(order.subOrders) && order.subOrders.length === 1) {
     await SubOrder.findByIdAndUpdate(order.subOrders[0], {
       $set: {
         trackingNumber: order.trackingNumber,
@@ -163,6 +396,338 @@ const syncOrderTrackingFromShipment = async (order, shipment, { markAsShipped = 
         orderStatus: order.orderStatus,
       },
     }).catch(() => {});
+  }
+};
+
+/**
+ * Core reusable fulfillment engine used by both manual API manifestation and automatic post-checkout dispatch.
+ */
+async function fulfillOrderTarget({
+  order,
+  subOrder = null,
+  actorUser = null,
+  bodyOptions = {},
+  customerUser = null,
+}) {
+  const targetDoc = subOrder || order;
+  if (["cancelled", "refunded"].includes(targetDoc.orderStatus)) {
+    const err = new Error("Cannot ship a cancelled or refunded order");
+    err.status = 400;
+    throw err;
+  }
+
+  const shipmentQuery = {
+    order: order._id,
+    direction: { $ne: "reverse" },
+    status: { $nin: NON_ACTIVE_SHIPMENT_STATUSES },
+  };
+  if (subOrder?._id) {
+    shipmentQuery.subOrder = subOrder._id;
+  }
+
+  const existingShipment = await Shipment.findOne(shipmentQuery);
+  if (existingShipment?.waybillNumber) {
+    return {
+      alreadyManifested: true,
+      shipment: existingShipment,
+      order,
+      subOrder,
+    };
+  }
+
+  const sellerProfile = await resolveSellerLogisticsProfile({
+    order,
+    subOrder,
+    fallbackUser: actorUser,
+  });
+
+  const pickupWarehouse =
+    bodyOptions.pickupWarehouseName ||
+    bodyOptions.pickup_location ||
+    sellerProfile.pickupLocation ||
+    shiprocketService.defaultPickupLocation;
+
+  const paymentMode = targetDoc.paymentMethod === "cod" ? "COD" : "Prepaid";
+
+  const payloadOrderSource = subOrder
+    ? {
+        ...(typeof subOrder.toObject === "function" ? subOrder.toObject() : subOrder),
+        orderNumber: subOrder.subOrderNumber,
+        user: order.user || customerUser,
+      }
+    : {
+        ...(typeof order.toObject === "function" ? order.toObject() : order),
+        user: order.user || customerUser,
+      };
+
+  const metrics = shiprocketService.extractPackageMetrics(payloadOrderSource, bodyOptions);
+  const requestedCourierId = bodyOptions.courierId ? Number(bodyOptions.courierId) : null;
+  const schedulePickup =
+    bodyOptions.schedulePickup !== undefined
+      ? Boolean(bodyOptions.schedulePickup)
+      : shiprocketService.isAutoPickupEnabled();
+  const markAsShipped = Boolean(bodyOptions.markAsShipped);
+
+  // Compute unique channelOrderId suffix if previous Shiprocket shipments for this order were cancelled
+  let cancelledCount = 0;
+  if (typeof Shipment.countDocuments === "function") {
+    cancelledCount = await Shipment.countDocuments({
+      order: order._id,
+      ...(subOrder?._id ? { subOrder: subOrder._id } : {}),
+      direction: { $ne: "reverse" },
+      status: "Cancelled",
+    }).catch(() => 0);
+  }
+  const baseChannelId = String(subOrder?.subOrderNumber || order.orderNumber || order._id);
+  const channelOrderId =
+    bodyOptions.channelOrderId ||
+    (cancelledCount > 0 ? `${baseChannelId}-R${cancelledCount + 1}` : baseChannelId);
+
+  const vendorId =
+    sellerProfile.sellerId ||
+    actorUser?._id ||
+    order.user?._id ||
+    order.user;
+
+  if (shiprocketService.isEnabled()) {
+    let shipment = existingShipment;
+    let createRes = null;
+
+    if (!shipment || !shipment.shiprocketShipmentId) {
+      const payload = shiprocketService.buildForwardOrderPayload(payloadOrderSource, {
+        ...bodyOptions,
+        channelOrderId,
+        pickupLocation: pickupWarehouse,
+        paymentMode,
+        customerEmail: bodyOptions.customerEmail || customerUser?.email || order.user?.email,
+      });
+
+      createRes = await shiprocketService.createAdhocOrder(payload);
+      const srOrderId = createRes?.order_id ? Number(createRes.order_id) : null;
+      const srShipmentId = createRes?.shipment_id ? Number(createRes.shipment_id) : null;
+
+      if (!srOrderId && !srShipmentId) {
+        const err = new Error(createRes?.message || "Shiprocket rejected order creation");
+        err.status = 502;
+        err.response = { status: 502, data: createRes };
+        throw err;
+      }
+
+      const initialAwb = createRes?.awb_code ? String(createRes.awb_code).trim() : null;
+      shipment = new Shipment({
+        order: order._id,
+        subOrder: subOrder?._id || null,
+        vendor: vendorId,
+        direction: "forward",
+        provider: "shiprocket",
+        channelOrderId,
+        shiprocketOrderId: srOrderId,
+        shiprocketShipmentId: srShipmentId,
+        waybillNumber: initialAwb,
+        courierCompanyId: createRes?.courier_company_id
+          ? Number(createRes.courier_company_id)
+          : requestedCourierId,
+        courierName: createRes?.courier_name || "Shiprocket",
+        courier: createRes?.courier_name || "shiprocket",
+        pickupWarehouseName: pickupWarehouse,
+        paymentMode,
+        dimensions: metrics,
+        trackingUrl: initialAwb ? `https://shiprocket.co/tracking/${encodeURIComponent(initialAwb)}` : "",
+        status: initialAwb ? "AWB Assigned" : "Created",
+        isTest: false,
+      });
+      await shipment.save();
+    }
+
+    let awbError = null;
+    let awbRes = null;
+    if (!shipment.waybillNumber && shipment.shiprocketShipmentId && bodyOptions.assignAwb !== false) {
+      try {
+        awbRes = await shiprocketService.assignAwb({
+          shipmentId: shipment.shiprocketShipmentId,
+          courierId: requestedCourierId || shipment.courierCompanyId || undefined,
+        });
+        const awbInfo = extractAwbData(awbRes);
+        if (awbInfo.awbCode && awbInfo.awbAssignStatus !== 0) {
+          shipment.waybillNumber = awbInfo.awbCode;
+          shipment.courierCompanyId = awbInfo.courierCompanyId || shipment.courierCompanyId;
+          shipment.courierName = awbInfo.courierName || shipment.courierName || "Shiprocket";
+          shipment.courier = shipment.courierName;
+          shipment.trackingUrl = `https://shiprocket.co/tracking/${encodeURIComponent(awbInfo.awbCode)}`;
+          shipment.status = "AWB Assigned";
+          await shipment.save();
+        } else {
+          awbError = awbInfo.errorMessage || "AWB assignment pending (check Shiprocket wallet or courier)";
+        }
+      } catch (err) {
+        awbError = err.message || "AWB assignment failed";
+      }
+    }
+
+    let pickupRes = null;
+    if (shipment.waybillNumber && schedulePickup && shipment.shiprocketShipmentId) {
+      try {
+        pickupRes = await shiprocketService.generatePickup([shipment.shiprocketShipmentId]);
+        const pickupInfo = pickupRes?.response || pickupRes || {};
+        shipment.status = "Pickup Scheduled";
+        shipment.pickupScheduledDate = pickupInfo.pickup_scheduled_date || shipment.pickupScheduledDate;
+        shipment.pickupTokenNumber = pickupInfo.pickup_token_number || shipment.pickupTokenNumber;
+        await shipment.save();
+      } catch (pickupErr) {
+        console.warn("[Shiprocket] Auto pickup scheduling failed:", pickupErr.message);
+      }
+    }
+
+    // Best-effort label pre-generation so seller can open PDF in 1 click
+    if (shipment.waybillNumber && shipment.shiprocketShipmentId && !shipment.labelUrl) {
+      try {
+        const labelRes = await shiprocketService.generateLabel([shipment.shiprocketShipmentId]);
+        const labelUrl = labelRes?.label_url || labelRes?.response?.label_url || "";
+        if (labelUrl) {
+          shipment.labelUrl = labelUrl;
+          await shipment.save();
+        }
+      } catch {
+        // Non-blocking: label can still be generated on demand
+      }
+    }
+
+    await syncOrderTrackingFromShipment(order, shipment, { subOrder, markAsShipped });
+
+    if (shipment.waybillNumber) {
+      await Notification.create({
+        user: order.user?._id || order.user,
+        title: "Order Dispatched for Packing",
+        message: `Your order ${order.orderNumber} is being prepared with ${shipment.courierName}. Tracking AWB: ${shipment.waybillNumber}`,
+        type: "order",
+        link: `/dashboard/orders/${order._id}`,
+      }).catch(() => {});
+
+      emailCustomerOrderStatusUpdate(order, {
+        newStatus: order.orderStatus,
+        note: `Shipment manifested via ${shipment.courierName}. Tracking AWB: ${shipment.waybillNumber}`,
+        trackingNumber: shipment.waybillNumber,
+      }).catch((err) => console.error("[EmailService] Manifest tracking email error:", err.message));
+    }
+
+    return {
+      alreadyManifested: false,
+      partialManifest: !shipment.waybillNumber,
+      awbError,
+      shipment,
+      order,
+      subOrder,
+      shiprocket: { create: createRes, awb: awbRes, pickup: pickupRes },
+    };
+  }
+
+  // Offline / Simulated Mode (SHIPROCKET_ENABLED=false)
+  const simOrderId = Math.floor(1000000 + Math.random() * 8999999);
+  const simShipmentId = simOrderId + 1;
+  const waybill = bodyOptions.waybill || `SR-AWB-${Date.now()}`;
+  const courierName = bodyOptions.courierName || "Shiprocket Standard (Test)";
+  const trackingUrl = `https://shiprocket.co/tracking/${encodeURIComponent(waybill)}`;
+
+  const newShipment = new Shipment({
+    order: order._id,
+    subOrder: subOrder?._id || null,
+    vendor: vendorId,
+    direction: "forward",
+    provider: "shiprocket",
+    channelOrderId,
+    shiprocketOrderId: simOrderId,
+    shiprocketShipmentId: simShipmentId,
+    waybillNumber: waybill,
+    courierCompanyId: requestedCourierId,
+    courierName,
+    courier: courierName,
+    pickupWarehouseName: pickupWarehouse,
+    paymentMode,
+    dimensions: metrics,
+    trackingUrl,
+    status: schedulePickup ? "Pickup Scheduled" : "AWB Assigned",
+    pickupScheduledDate: schedulePickup ? new Date().toISOString().slice(0, 10) : "",
+    isTest: true,
+  });
+  await newShipment.save();
+
+  await syncOrderTrackingFromShipment(order, newShipment, { subOrder, markAsShipped });
+
+  await Notification.create({
+    user: order.user?._id || order.user,
+    title: "Order Dispatched for Packing",
+    message: `Your order ${order.orderNumber} is being prepared for shipping. Tracking AWB: ${waybill}`,
+    type: "order",
+    link: `/dashboard/orders/${order._id}`,
+  }).catch(() => {});
+
+  emailCustomerOrderStatusUpdate(order, {
+    newStatus: order.orderStatus,
+    note: `Shipment manifested. Tracking AWB: ${waybill}`,
+    trackingNumber: waybill,
+  }).catch((err) => console.error("[EmailService] Manifest tracking email error:", err.message));
+
+  return {
+    alreadyManifested: false,
+    partialManifest: false,
+    shipment: newShipment,
+    order,
+    subOrder,
+    shiprocket: null,
+  };
+}
+
+/**
+ * Automatically fulfills a newly placed order (or exchange replacement) with zero clicks.
+ * Never throws so checkout/payment never fails if Shiprocket experiences a transient issue.
+ */
+exports.autoFulfillPlacedOrder = async (orderInput, customerUser = null) => {
+  if (!orderInput || !shiprocketService.isAutoShipEnabled()) {
+    return { skipped: true };
+  }
+
+  try {
+    let order = orderInput;
+    if (orderInput._id && mongoose.connection?.readyState === 1) {
+      const hydrated = await resolveQueryWithPopulate(Order.findById(orderInput._id), [
+        ["user", "name email phone"],
+        ["items.product", PRODUCT_SHIPPING_FIELDS],
+      ]).catch(() => null);
+      if (hydrated) order = hydrated;
+    }
+
+    let subOrders = [];
+    if (order.hasSubOrders && mongoose.connection?.readyState === 1) {
+      subOrders =
+        (await resolveQueryWithPopulate(SubOrder.find({ parentOrder: order._id }), [
+          ["customer", "name email phone"],
+          ["items.product", PRODUCT_SHIPPING_FIELDS],
+        ]).catch(() => [])) || [];
+    }
+
+    const shipments = [];
+    if (subOrders.length > 1) {
+      for (const so of subOrders) {
+        const res = await fulfillOrderTarget({
+          order,
+          subOrder: so,
+          customerUser,
+        });
+        if (res?.shipment) shipments.push(res.shipment);
+      }
+    } else {
+      const res = await fulfillOrderTarget({
+        order,
+        subOrder: subOrders[0] || null,
+        customerUser,
+      });
+      if (res?.shipment) shipments.push(res.shipment);
+    }
+
+    return { success: true, shipments };
+  } catch (err) {
+    console.error("[Shiprocket AutoShip] Non-blocking auto-fulfillment error:", err.message);
+    return { success: false, error: err.message };
   }
 };
 
@@ -245,13 +810,17 @@ exports.checkServiceability = async (req, res) => {
     let cod = body.cod !== undefined ? Number(Boolean(body.cod)) : body.paymentMethod === "cod" ? 1 : 0;
     let declaredValue = body.declaredValue || 500;
 
-    if (body.orderId && mongoose.isValidObjectId(body.orderId)) {
-      const order = await Order.findById(body.orderId).populate("items.product", "weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight");
-      if (order) {
-        deliveryPostcode = deliveryPostcode || order.shippingAddress?.postalCode;
-        cod = body.cod !== undefined ? Number(Boolean(body.cod)) : order.paymentMethod === "cod" ? 1 : 0;
-        declaredValue = Number(order.totalPrice) || declaredValue;
-        const metrics = shiprocketService.extractPackageMetrics(order, body);
+    if (body.orderId) {
+      const ctx = await resolveOrderContext(body.orderId, req.user || null);
+      if (ctx.forbidden) {
+        return res.status(403).json({ success: false, message: "Forbidden: you do not own this order" });
+      }
+      const orderTarget = ctx.subOrder || ctx.order;
+      if (orderTarget) {
+        deliveryPostcode = deliveryPostcode || orderTarget.shippingAddress?.postalCode;
+        cod = body.cod !== undefined ? Number(Boolean(body.cod)) : orderTarget.paymentMethod === "cod" ? 1 : 0;
+        declaredValue = Number(orderTarget.totalPrice) || declaredValue;
+        const metrics = shiprocketService.extractPackageMetrics(orderTarget, body);
         weightKg = metrics.weightKg;
         lengthCm = metrics.lengthCm;
         breadthCm = metrics.breadthCm;
@@ -318,237 +887,59 @@ exports.estimateRates = exports.checkServiceability;
 exports.createOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await Order.findById(orderId)
-      .populate("user", "name email phone")
-      .populate(
-        "items.product",
-        "title sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
-      );
+    const ctx = await resolveOrderContext(orderId, req.user);
 
-    if (!order) {
+    if (ctx.forbidden) {
+      return res.status(403).json({ success: false, message: "Forbidden: you do not own this order" });
+    }
+    if (!ctx.order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
-    if (["cancelled", "refunded"].includes(order.orderStatus)) {
-      return res.status(400).json({ success: false, message: "Cannot ship a cancelled or refunded order" });
-    }
-
-    const existingShipment = await Shipment.findOne({
-      order: orderId,
-      direction: { $ne: "reverse" },
-      status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+    const result = await fulfillOrderTarget({
+      order: ctx.order,
+      subOrder: ctx.subOrder,
+      actorUser: req.user,
+      bodyOptions: req.body || {},
     });
 
-    if (existingShipment?.waybillNumber) {
+    if (result.alreadyManifested) {
       return res.status(400).json({
         success: false,
-        message: `Order is already manifested with AWB: ${existingShipment.waybillNumber}`,
-        data: existingShipment,
+        message: `Order is already manifested with AWB: ${result.shipment.waybillNumber}`,
+        data: result.shipment,
       });
     }
 
-    let sellerPickupLocation = "";
-    if (req.user?._id && mongoose.connection?.readyState === 1) {
-      const sellerDoc = await User.findById(req.user._id).select("sellerProfile.shiprocketPickupLocation").lean();
-      sellerPickupLocation = sellerDoc?.sellerProfile?.shiprocketPickupLocation || "";
-    }
-
-    const pickupWarehouse =
-      req.body?.pickupWarehouseName ||
-      req.body?.pickup_location ||
-      sellerPickupLocation ||
-      shiprocketService.defaultPickupLocation;
-
-    const paymentMode = order.paymentMethod === "cod" ? "COD" : "Prepaid";
-    const metrics = shiprocketService.extractPackageMetrics(order, req.body || {});
-    const requestedCourierId = req.body?.courierId ? Number(req.body.courierId) : null;
-    const schedulePickup = req.body?.schedulePickup === true || shiprocketService.isAutoPickupEnabled();
-    const markAsShipped = Boolean(req.body?.markAsShipped);
-
-    if (shiprocketService.isEnabled()) {
-      let shipment = existingShipment;
-      let createRes = null;
-
-      // Step 1: Create Adhoc Order in Shiprocket (unless resuming a Created shipment without AWB)
-      if (!shipment || !shipment.shiprocketShipmentId) {
-        const payload = shiprocketService.buildForwardOrderPayload(order, {
-          ...(req.body || {}),
-          pickupLocation: pickupWarehouse,
-          paymentMode,
-        });
-
-        createRes = await shiprocketService.createAdhocOrder(payload);
-        const srOrderId = createRes?.order_id ? Number(createRes.order_id) : null;
-        const srShipmentId = createRes?.shipment_id ? Number(createRes.shipment_id) : null;
-
-        if (!srOrderId && !srShipmentId) {
-          return res.status(502).json({
-            success: false,
-            message: createRes?.message || "Shiprocket rejected order creation",
-            detail: createRes,
-          });
-        }
-
-        const initialAwb = createRes?.awb_code ? String(createRes.awb_code).trim() : null;
-        shipment = new Shipment({
-          order: order._id,
-          vendor: req.user?._id || order.user?._id || order.user,
-          direction: "forward",
-          provider: "shiprocket",
-          channelOrderId: payload.order_id,
-          shiprocketOrderId: srOrderId,
-          shiprocketShipmentId: srShipmentId,
-          waybillNumber: initialAwb,
-          courierCompanyId: createRes?.courier_company_id ? Number(createRes.courier_company_id) : requestedCourierId,
-          courierName: createRes?.courier_name || "Shiprocket",
-          courier: createRes?.courier_name || "shiprocket",
-          pickupWarehouseName: pickupWarehouse,
-          paymentMode,
-          dimensions: metrics,
-          status: initialAwb ? "AWB Assigned" : "Created",
-          isTest: false,
-        });
-        await shipment.save();
-      }
-
-      // Step 2: Assign AWB if not already returned at creation
-      let awbError = null;
-      let awbRes = null;
-      if (!shipment.waybillNumber && shipment.shiprocketShipmentId && req.body?.assignAwb !== false) {
-        try {
-          awbRes = await shiprocketService.assignAwb({
-            shipmentId: shipment.shiprocketShipmentId,
-            courierId: requestedCourierId || shipment.courierCompanyId || undefined,
-          });
-          const awbInfo = extractAwbData(awbRes);
-          if (awbInfo.awbCode && awbInfo.awbAssignStatus !== 0) {
-            shipment.waybillNumber = awbInfo.awbCode;
-            shipment.courierCompanyId = awbInfo.courierCompanyId || shipment.courierCompanyId;
-            shipment.courierName = awbInfo.courierName || shipment.courierName || "Shiprocket";
-            shipment.courier = shipment.courierName;
-            shipment.trackingUrl = `https://shiprocket.co/tracking/${encodeURIComponent(awbInfo.awbCode)}`;
-            shipment.status = "AWB Assigned";
-            await shipment.save();
-          } else {
-            awbError = awbInfo.errorMessage || "AWB assignment pending (check Shiprocket wallet or courier)";
-          }
-        } catch (err) {
-          awbError = err.message || "AWB assignment failed";
-        }
-      }
-
-      // Step 3: Optional pickup scheduling
-      let pickupRes = null;
-      if (shipment.waybillNumber && schedulePickup && shipment.shiprocketShipmentId) {
-        try {
-          pickupRes = await shiprocketService.generatePickup([shipment.shiprocketShipmentId]);
-          const pickupInfo = pickupRes?.response || pickupRes || {};
-          shipment.status = "Pickup Scheduled";
-          shipment.pickupScheduledDate = pickupInfo.pickup_scheduled_date || shipment.pickupScheduledDate;
-          shipment.pickupTokenNumber = pickupInfo.pickup_token_number || shipment.pickupTokenNumber;
-          await shipment.save();
-        } catch (pickupErr) {
-          console.warn("[Shiprocket] Auto pickup scheduling failed:", pickupErr.message);
-        }
-      }
-
-      await syncOrderTrackingFromShipment(order, shipment, { markAsShipped });
-
-      if (shipment.waybillNumber) {
-        await Notification.create({
-          user: order.user?._id || order.user,
-          title: "Order Dispatched for Packing",
-          message: `Your order ${order.orderNumber} is being prepared with ${shipment.courierName}. Tracking AWB: ${shipment.waybillNumber}`,
-          type: "order",
-          link: `/dashboard/orders/${order._id}`,
-        }).catch(() => {});
-
-        emailCustomerOrderStatusUpdate(order, {
-          newStatus: order.orderStatus,
-          note: `Shipment manifested via ${shipment.courierName}. Tracking AWB: ${shipment.waybillNumber}`,
-          trackingNumber: shipment.waybillNumber,
-        }).catch((err) => console.error("[EmailService] Manifest tracking email error:", err.message));
-      }
-
-      if (!shipment.waybillNumber) {
-        return res.status(202).json({
-          success: true,
-          partialManifest: true,
-          message: `Order created in Shiprocket (ID: ${shipment.shiprocketOrderId}), but AWB assignment is pending: ${awbError || "retry AWB assignment"}`,
-          data: {
-            order,
-            shipment,
-            awbError,
-            shiprocket: { create: createRes, awb: awbRes },
-          },
-        });
-      }
-
-      return res.status(201).json({
+    if (result.partialManifest) {
+      return res.status(202).json({
         success: true,
-        message: `Order manifested successfully with Shiprocket (${shipment.courierName})`,
+        partialManifest: true,
+        message: `Order created in Shiprocket (ID: ${result.shipment.shiprocketOrderId}), but AWB assignment is pending: ${result.awbError || "retry AWB assignment"}`,
         data: {
-          order,
-          shipment,
-          shiprocket: { create: createRes, awb: awbRes, pickup: pickupRes },
+          order: result.order,
+          shipment: result.shipment,
+          awbError: result.awbError,
+          shiprocket: result.shiprocket,
         },
       });
     }
 
-    // Offline / Simulated Mode (SHIPROCKET_ENABLED=false)
-    const simOrderId = Math.floor(1000000 + Math.random() * 8999999);
-    const simShipmentId = simOrderId + 1;
-    const waybill = req.body?.waybill || `SR-AWB-${Date.now()}`;
-    const courierName = req.body?.courierName || "Shiprocket Standard (Test)";
-    const trackingUrl = `https://shiprocket.co/tracking/${encodeURIComponent(waybill)}`;
-
-    const newShipment = new Shipment({
-      order: order._id,
-      vendor: req.user?._id || order.user?._id || order.user,
-      direction: "forward",
-      provider: "shiprocket",
-      channelOrderId: String(order.orderNumber || order._id),
-      shiprocketOrderId: simOrderId,
-      shiprocketShipmentId: simShipmentId,
-      waybillNumber: waybill,
-      courierCompanyId: requestedCourierId,
-      courierName,
-      courier: courierName,
-      pickupWarehouseName: pickupWarehouse,
-      paymentMode,
-      dimensions: metrics,
-      trackingUrl,
-      status: schedulePickup ? "Pickup Scheduled" : "AWB Assigned",
-      isTest: true,
-    });
-    await newShipment.save();
-
-    await syncOrderTrackingFromShipment(order, newShipment, { markAsShipped });
-
-    await Notification.create({
-      user: order.user?._id || order.user,
-      title: "Order Dispatched for Packing",
-      message: `Your order ${order.orderNumber} is being prepared for shipping. Tracking AWB: ${waybill}`,
-      type: "order",
-      link: `/dashboard/orders/${order._id}`,
-    }).catch(() => {});
-
-    emailCustomerOrderStatusUpdate(order, {
-      newStatus: order.orderStatus,
-      note: `Shipment manifested. Tracking AWB: ${waybill}`,
-      trackingNumber: waybill,
-    }).catch((err) => console.error("[EmailService] Manifest tracking email error:", err.message));
-
     return res.status(201).json({
       success: true,
-      message: "Order manifested successfully with Shiprocket (simulated mode)",
+      message: shiprocketService.isEnabled()
+        ? `Order manifested successfully with Shiprocket (${result.shipment.courierName})`
+        : "Order manifested successfully with Shiprocket (simulated mode)",
       data: {
-        order,
-        shipment: newShipment,
-        shiprocket: null,
+        order: result.order,
+        shipment: result.shipment,
+        shiprocket: result.shiprocket,
       },
     });
   } catch (error) {
+    if (error.status === 400) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
     return handleShiprocketError(res, error, "create order");
   }
 };
@@ -559,6 +950,11 @@ exports.assignAwb = async (req, res) => {
     const shipment = await findShipmentByIdentifier(shipmentId);
     if (!shipment) {
       return res.status(404).json({ success: false, message: "Shipment not found" });
+    }
+
+    const hasAccess = await assertShipmentAccess(shipment, req.user);
+    if (!hasAccess) {
+      return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
     }
 
     const courierId = req.body?.courierId ? Number(req.body.courierId) : shipment.courierCompanyId || undefined;
@@ -592,8 +988,9 @@ exports.assignAwb = async (req, res) => {
       await shipment.save();
 
       const order = await Order.findById(shipment.order);
+      const subOrder = shipment.subOrder ? await SubOrder.findById(shipment.subOrder).catch(() => null) : null;
       if (order) {
-        await syncOrderTrackingFromShipment(order, shipment);
+        await syncOrderTrackingFromShipment(order, shipment, { subOrder });
       }
 
       return res.status(200).json({
@@ -609,8 +1006,9 @@ exports.assignAwb = async (req, res) => {
     await shipment.save();
 
     const order = await Order.findById(shipment.order);
+    const subOrder = shipment.subOrder ? await SubOrder.findById(shipment.subOrder).catch(() => null) : null;
     if (order) {
-      await syncOrderTrackingFromShipment(order, shipment);
+      await syncOrderTrackingFromShipment(order, shipment, { subOrder });
     }
 
     return res.status(200).json({
@@ -627,6 +1025,12 @@ exports.getPackingSlip = async (req, res) => {
   try {
     const identifier = req.params.waybill || req.params.identifier;
     const shipment = await findShipmentByIdentifier(identifier);
+    if (shipment) {
+      const hasAccess = await assertShipmentAccess(shipment, req.user);
+      if (!hasAccess) {
+        return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+      }
+    }
 
     if (shiprocketService.isEnabled()) {
       const srShipmentId = shipment?.shiprocketShipmentId || (/^\d+$/.test(identifier) ? Number(identifier) : null);
@@ -675,6 +1079,12 @@ exports.generateInvoice = async (req, res) => {
   try {
     const identifier = req.params.identifier;
     const shipment = await findShipmentByIdentifier(identifier);
+    if (shipment) {
+      const hasAccess = await assertShipmentAccess(shipment, req.user);
+      if (!hasAccess) {
+        return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+      }
+    }
 
     if (shiprocketService.isEnabled()) {
       const srOrderId = shipment?.shiprocketOrderId || (/^\d+$/.test(identifier) ? Number(identifier) : null);
@@ -722,10 +1132,16 @@ exports.generateManifest = async (req, res) => {
     let shipmentIds = Array.isArray(body.shipmentIds) ? body.shipmentIds.map(Number).filter(Boolean) : [];
     let matchedShipment = null;
 
-    if (shipmentIds.length === 0 && (body.shipmentId || body.orderId || body.waybill)) {
+    if (body.shipmentId || body.orderId || body.waybill) {
       matchedShipment = await findShipmentByIdentifier(body.shipmentId || body.waybill || body.orderId);
-      if (matchedShipment?.shiprocketShipmentId) {
-        shipmentIds = [matchedShipment.shiprocketShipmentId];
+      if (matchedShipment) {
+        const hasAccess = await assertShipmentAccess(matchedShipment, req.user);
+        if (!hasAccess) {
+          return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+        }
+        if (shipmentIds.length === 0 && matchedShipment.shiprocketShipmentId) {
+          shipmentIds = [matchedShipment.shiprocketShipmentId];
+        }
       }
     }
 
@@ -778,8 +1194,14 @@ exports.createPickupRequest = async (req, res) => {
 
     if (body.shipmentId || body.waybill || body.orderId) {
       shipment = await findShipmentByIdentifier(body.shipmentId || body.waybill || body.orderId);
-      if (srShipmentIds.length === 0 && shipment?.shiprocketShipmentId) {
-        srShipmentIds = [shipment.shiprocketShipmentId];
+      if (shipment) {
+        const hasAccess = await assertShipmentAccess(shipment, req.user);
+        if (!hasAccess) {
+          return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+        }
+        if (srShipmentIds.length === 0 && shipment.shiprocketShipmentId) {
+          srShipmentIds = [shipment.shiprocketShipmentId];
+        }
       }
     }
 
@@ -820,27 +1242,34 @@ exports.createPickupRequest = async (req, res) => {
 exports.createReturn = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await Order.findById(orderId)
-      .populate("user", "name email phone")
-      .populate(
-        "items.product",
-        "title sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight"
-      );
+    const ctx = await resolveOrderContext(orderId, req.user);
 
+    if (ctx.forbidden) {
+      return res.status(403).json({ success: false, message: "Forbidden: you do not own this order" });
+    }
+    const order = ctx.order;
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
 
+    const sellerProfile = await resolveSellerLogisticsProfile({
+      order,
+      subOrder: ctx.subOrder,
+      fallbackUser: req.user,
+    });
+
     const pickupWarehouse =
       req.body?.pickupWarehouseName ||
+      sellerProfile.pickupLocation ||
       shiprocketService.defaultPickupLocation;
-    const warehousePincode =
-      req.body?.warehousePincode ||
-      shiprocketService.defaultWarehousePincode;
 
     const reversePayload = shiprocketService.buildReturnOrderPayload(order, {
+      ...sellerProfile.warehouseOptions,
       ...(req.body || {}),
-      warehousePincode,
+      warehousePincode:
+        req.body?.warehousePincode ||
+        sellerProfile.warehouseOptions?.warehousePincode ||
+        shiprocketService.defaultWarehousePincode,
     });
 
     let srOrderId = null;
@@ -848,6 +1277,7 @@ exports.createReturn = async (req, res) => {
     let returnWaybill = null;
     let courierName = "Shiprocket";
     let shiprocketResult = null;
+    let pickupScheduledDate = "";
 
     if (shiprocketService.isEnabled()) {
       shiprocketResult = await shiprocketService.createReturnOrder(reversePayload);
@@ -865,16 +1295,23 @@ exports.createReturn = async (req, res) => {
       returnWaybill = shiprocketResult?.awb_code ? String(shiprocketResult.awb_code).trim() : null;
       courierName = shiprocketResult?.courier_name || "Shiprocket";
 
-      if (!returnWaybill && srShipmentId && req.body?.assignAwb) {
-        const awbRes = await shiprocketService.assignAwb({
-          shipmentId: srShipmentId,
-          courierId: req.body?.courierId,
-        }).catch(() => null);
+      if (!returnWaybill && srShipmentId && req.body?.assignAwb !== false) {
+        const awbRes = await shiprocketService
+          .assignAwb({
+            shipmentId: srShipmentId,
+            courierId: req.body?.courierId,
+          })
+          .catch(() => null);
         const awbInfo = extractAwbData(awbRes);
         if (awbInfo.awbCode) {
           returnWaybill = awbInfo.awbCode;
           courierName = awbInfo.courierName || courierName;
         }
+      }
+
+      if (returnWaybill && srShipmentId && shiprocketService.isAutoPickupEnabled()) {
+        const pickRes = await shiprocketService.generatePickup([srShipmentId]).catch(() => null);
+        pickupScheduledDate = pickRes?.response?.pickup_scheduled_date || "";
       }
     } else {
       srOrderId = Math.floor(2000000 + Math.random() * 7999999);
@@ -884,7 +1321,8 @@ exports.createReturn = async (req, res) => {
 
     const returnShipment = new Shipment({
       order: order._id,
-      vendor: req.user?._id || order.user?._id || order.user,
+      subOrder: ctx.subOrder?._id || null,
+      vendor: sellerProfile.sellerId || req.user?._id || order.user?._id || order.user,
       direction: "reverse",
       provider: "shiprocket",
       channelOrderId: reversePayload.order_id,
@@ -896,8 +1334,9 @@ exports.createReturn = async (req, res) => {
       courier: courierName,
       paymentMode: "Reverse",
       dimensions: shiprocketService.extractPackageMetrics(order, req.body || {}),
+      pickupScheduledDate,
       trackingUrl: returnWaybill ? `https://shiprocket.co/tracking/${encodeURIComponent(returnWaybill)}` : "",
-      status: returnWaybill ? "AWB Assigned" : "Created",
+      status: pickupScheduledDate ? "Pickup Scheduled" : returnWaybill ? "AWB Assigned" : "Created",
       isTest: !shiprocketService.isEnabled(),
     });
     await returnShipment.save();
@@ -933,6 +1372,13 @@ exports.cancelOrder = async (req, res) => {
     const identifier = req.params.waybill || req.params.identifier;
     const shipment = await findShipmentByIdentifier(identifier);
 
+    if (shipment) {
+      const hasAccess = await assertShipmentAccess(shipment, req.user);
+      if (!hasAccess) {
+        return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+      }
+    }
+
     let awbCancelResult = null;
     let orderCancelResult = null;
 
@@ -943,24 +1389,93 @@ exports.cancelOrder = async (req, res) => {
           warning: err.message,
         }));
       }
-      const srOrderId = shipment?.shiprocketOrderId || (/^\d+$/.test(identifier) && !shipment ? Number(identifier) : null);
+      const srOrderId =
+        shipment?.shiprocketOrderId ||
+        (/^\d+$/.test(identifier) && !shipment ? Number(identifier) : null);
       if (srOrderId) {
         orderCancelResult = await shiprocketService.cancelOrders([srOrderId]);
       }
     }
 
+    const cancelledAwb = shipment?.waybillNumber || identifier;
+
     if (shipment) {
       shipment.status = "Cancelled";
       await shipment.save();
+
+      // Clear stale tracking on Order / SubOrder if this was a forward shipment
+      if (shipment.direction !== "reverse" && shipment.order) {
+        const otherActive = await Promise.resolve(
+          Shipment.findOne({
+            order: shipment.order,
+            _id: { $ne: shipment._id },
+            direction: { $ne: "reverse" },
+            status: { $nin: NON_ACTIVE_SHIPMENT_STATUSES },
+          })
+        ).catch(() => null);
+
+        if (shipment.subOrder) {
+          await Promise.resolve(
+            SubOrder.findByIdAndUpdate(shipment.subOrder, {
+              $set: {
+                trackingNumber: "",
+                trackingUrl: "",
+                shippingPlatform: "",
+                shippingPlatformLabel: "",
+                trackingAssignedAt: null,
+              },
+            })
+          ).catch(() => {});
+        } else if (cancelledAwb) {
+          await Promise.resolve(
+            SubOrder.updateMany(
+              { parentOrder: shipment.order, trackingNumber: cancelledAwb },
+              {
+                $set: {
+                  trackingNumber: "",
+                  trackingUrl: "",
+                  shippingPlatform: "",
+                  shippingPlatformLabel: "",
+                  trackingAssignedAt: null,
+                },
+              }
+            )
+          ).catch(() => {});
+        }
+
+        const order = await Promise.resolve(Order.findById(shipment.order)).catch(() => null);
+        if (order) {
+          if (!otherActive) {
+            order.trackingNumber = "";
+            order.trackingUrl = "";
+            order.shippingPlatform = "";
+            order.shippingPlatformLabel = "";
+            order.trackingAssignedAt = null;
+          } else if (otherActive.waybillNumber) {
+            order.trackingNumber = otherActive.waybillNumber;
+            order.trackingUrl =
+              otherActive.trackingUrl ||
+              `https://shiprocket.co/tracking/${encodeURIComponent(otherActive.waybillNumber)}`;
+            order.shippingPlatform = "shiprocket";
+            order.shippingPlatformLabel = otherActive.courierName || "Shiprocket";
+          }
+          if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Shiprocket shipment cancelled (AWB: ${cancelledAwb})`,
+          });
+          await order.save().catch(() => {});
+        }
+      }
     } else {
       await Shipment.findOneAndUpdate({ waybillNumber: identifier }, { status: "Cancelled" });
     }
 
     return res.status(200).json({
       success: true,
-      message: `Shipment ${shipment?.waybillNumber || identifier} cancelled successfully`,
+      message: `Shipment ${cancelledAwb} cancelled successfully`,
       data: {
-        waybill: shipment?.waybillNumber || identifier,
+        waybill: cancelledAwb,
         shipment,
         shiprocket: { awbCancelResult, orderCancelResult },
       },
@@ -1053,14 +1568,315 @@ exports.registerPickupLocation = async (req, res) => {
       return res.status(201).json({ success: true, data: result });
     }
 
+    if (req.user?._id && req.body?.pickup_location && mongoose.connection?.readyState === 1) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $set: { "sellerProfile.shiprocketPickupLocation": String(req.body.pickup_location).trim() },
+      }).catch(() => {});
+    }
+
     return res.status(201).json({
       success: true,
-      message: "Pickup location registered (simulated mode)",
+      message: "Pickup location saved (simulated mode — will sync when Shiprocket is enabled)",
       data: { pickup_location: req.body?.pickup_location || shiprocketService.defaultPickupLocation },
     });
   } catch (error) {
     return handleShiprocketError(res, error, "register pickup location");
   }
+};
+
+/**
+ * Shared transition engine used by both push webhooks and manual/cron status sync.
+ */
+async function applyShipmentStatusTransition(
+  shipment,
+  { mappedStatus, statusId = null, rawStatus = "", courierName = "", etd = "", scans = [], timestamp = "" }
+) {
+  const previousStatus = shipment.status;
+  const activeWaybill = shipment.waybillNumber || String(shipment.shiprocketOrderId || shipment._id);
+
+  if (previousStatus === mappedStatus) {
+    if (scans.length > 0 && (!Array.isArray(shipment.scans) || shipment.scans.length === 0)) {
+      shipment.scans = scans;
+      await shipment.save().catch(() => {});
+    }
+    return { duplicate: true, status: mappedStatus, waybill: activeWaybill };
+  }
+
+  shipment.status = mappedStatus;
+  if (statusId !== null && !Number.isNaN(Number(statusId))) shipment.rawStatusId = Number(statusId);
+  if (rawStatus) shipment.rawStatusText = String(rawStatus);
+  if (courierName) {
+    shipment.courierName = courierName;
+    shipment.courier = courierName;
+  }
+  if (etd) shipment.etd = String(etd);
+  if (scans.length > 0) shipment.scans = scans;
+  shipment.lastWebhookEventHash = `${mappedStatus}:${timestamp}`;
+  await shipment.save();
+
+  const activeCourier = shipment.courierName || "Shiprocket";
+
+  if (shipment.order) {
+    const order = await Order.findById(shipment.order);
+    if (order) {
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+      const isReverse =
+        shipment.direction === "reverse" ||
+        shipment.paymentMode === "Pickup" ||
+        shipment.paymentMode === "Reverse";
+
+      if (isReverse) {
+        if (mappedStatus === "Picked Up" && order.returnStatus !== "Picked Up") {
+          order.returnStatus = "Picked Up";
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Return item picked up via ${activeCourier} (AWB: ${activeWaybill})`,
+          });
+          await order.save();
+
+          await Notification.create({
+            user: order.user,
+            title: "Return Item Picked Up",
+            message: `Your return item for order ${order.orderNumber} was picked up by ${activeCourier}.`,
+            type: "order",
+            link: `/dashboard/orders/${order._id}`,
+          }).catch(() => {});
+
+          emailCustomerOrderStatusUpdate(order, {
+            newStatus: order.orderStatus,
+            note: `Return item picked up by ${activeCourier} (AWB: ${activeWaybill})`,
+          }).catch((err) => console.error("[EmailService] Return pickup email error:", err.message));
+        } else if (
+          (mappedStatus === "Delivered" || mappedStatus === "Returned") &&
+          order.returnStatus !== "Returned"
+        ) {
+          order.returnStatus = "Returned";
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Return package received at warehouse (AWB: ${activeWaybill}). Awaiting inspection.`,
+          });
+          await order.save();
+
+          await Notification.create({
+            user: order.user,
+            title: "Return Package Received at Warehouse",
+            message: `Return package for order ${order.orderNumber} arrived at warehouse and is pending inspection.`,
+            type: "order",
+            link: `/dashboard/orders/${order._id}`,
+          }).catch(() => {});
+
+          emailCustomerOrderStatusUpdate(order, {
+            newStatus: order.orderStatus,
+            note: `Return package received at warehouse (AWB: ${activeWaybill}). Awaiting inspection.`,
+          }).catch((err) => console.error("[EmailService] Return warehouse email error:", err.message));
+        }
+      } else {
+        if (mappedStatus === "Delivered" && !order.isDelivered) {
+          order.orderStatus = "delivered";
+          order.isDelivered = true;
+          order.deliveredAt = new Date();
+          if (order.paymentMethod === "cod" && !order.isPaid) {
+            order.isPaid = true;
+            order.paidAt = new Date();
+            order.paymentStatus = "captured";
+          }
+          order.statusHistory.push({
+            status: "delivered",
+            note: `Delivered via ${activeCourier} (AWB: ${activeWaybill})`,
+          });
+          await order.save();
+
+          const deliveredChildren = await SubOrder.find({ parentOrder: order._id });
+          for (const child of deliveredChildren) {
+            child.orderStatus = "delivered";
+            if (child.paymentMethod === "cod") {
+              child.paymentStatus = "captured";
+            }
+            await handleSubOrderDelivery({ subOrder: child });
+            await child.save();
+          }
+
+          emailCustomerOrderStatusUpdate(order, {
+            newStatus: "delivered",
+            note: `Delivered via ${activeCourier} (AWB: ${activeWaybill})`,
+            trackingNumber: activeWaybill,
+          }).catch((err) => console.error("[EmailService] Delivered webhook email error:", err.message));
+        } else if (
+          ["Picked Up", "In Transit", "Out for Delivery"].includes(mappedStatus) &&
+          ["pending", "processing"].includes(order.orderStatus)
+        ) {
+          order.orderStatus = "shipped";
+          order.statusHistory.push({
+            status: "shipped",
+            note: `Dispatched via ${activeCourier} — ${mappedStatus} (AWB: ${activeWaybill})`,
+          });
+          await order.save();
+
+          if (order.hasSubOrders && Array.isArray(order.subOrders) && order.subOrders.length > 0) {
+            await SubOrder.updateMany(
+              { parentOrder: order._id, orderStatus: { $in: ["pending", "processing"] } },
+              { $set: { orderStatus: "shipped" } }
+            ).catch(() => {});
+          }
+
+          emailCustomerOrderStatusUpdate(order, {
+            newStatus: "shipped",
+            note: `Dispatched and ${mappedStatus.toLowerCase()} via ${activeCourier} (AWB: ${activeWaybill})`,
+            trackingNumber: order.trackingNumber || activeWaybill,
+          }).catch((err) => console.error("[EmailService] Shipped webhook email error:", err.message));
+        }
+
+        if (mappedStatus === "Out for Delivery") {
+          await Notification.create({
+            user: order.user,
+            title: "Out for Delivery Today",
+            message: `Your order ${order.orderNumber} is out for delivery via ${activeCourier} (AWB: ${activeWaybill}).`,
+            type: "order",
+            link: `/dashboard/orders/${order._id}`,
+          }).catch(() => {});
+        } else if (mappedStatus === "NDR") {
+          const ndrReason = scans[0]?.activity || rawStatus || "Delivery attempt unsuccessful";
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `NDR reported by ${activeCourier} (AWB: ${activeWaybill}): ${ndrReason}`,
+          });
+          await order.save();
+        } else if (
+          ["RTO Initiated", "RTO Delivered", "RTO"].includes(mappedStatus) &&
+          !["cancelled", "refunded", "delivered"].includes(order.orderStatus)
+        ) {
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Shipment marked ${mappedStatus} by ${activeCourier} (AWB: ${activeWaybill})`,
+          });
+          await order.save();
+        }
+      }
+    }
+  }
+
+  return { duplicate: false, status: mappedStatus, waybill: activeWaybill };
+}
+
+exports.syncShipmentStatus = async (req, res) => {
+  try {
+    const { identifier } = req.params;
+    const shipment = await findShipmentByIdentifier(identifier);
+    if (!shipment) {
+      return res.status(404).json({ success: false, message: "Shipment not found" });
+    }
+
+    const hasAccess = await assertShipmentAccess(shipment, req.user);
+    if (!hasAccess) {
+      return res.status(403).json({ success: false, message: "Forbidden: you do not own this shipment" });
+    }
+
+    if (!shipment.waybillNumber) {
+      return res.status(400).json({
+        success: false,
+        message: "Shipment does not have an assigned AWB number yet",
+      });
+    }
+
+    if (!shiprocketService.isEnabled()) {
+      return res.status(200).json({
+        success: true,
+        message: "Offline mode — returning stored shipment status",
+        data: { shipment, status: shipment.status },
+      });
+    }
+
+    const result = await shiprocketService.trackByAwb(shipment.waybillNumber);
+    const td = result?.tracking_data || {};
+    const trackInfo = td.shipment_track?.[0] || {};
+    const scans = Array.isArray(td.shipment_track_activities)
+      ? td.shipment_track_activities.map((a) => ({
+          date: a.date || "",
+          activity: a.activity || "",
+          location: a.location || "",
+          status: a["sr-status-label"] || a.status || "",
+        }))
+      : [];
+
+    const rawStatus = trackInfo.current_status || td.shipment_status_label || "";
+    const statusId = td.shipment_status ?? trackInfo.current_status_id ?? null;
+    const mappedStatus = normalizeShiprocketStatus(statusId, rawStatus, shipment.status);
+
+    const transition = await applyShipmentStatusTransition(shipment, {
+      mappedStatus,
+      statusId,
+      rawStatus,
+      courierName: trackInfo.courier_name || "",
+      etd: td.etd || trackInfo.edd || "",
+      scans,
+      timestamp: trackInfo.updated_time_stamp || new Date().toISOString(),
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `Synced status from Shiprocket: ${transition.status}`,
+      data: { shipment, transition, raw: result },
+    });
+  } catch (error) {
+    return handleShiprocketError(res, error, "sync shipment status");
+  }
+};
+
+exports.runActiveShipmentsSyncJob = async () => {
+  if (!shiprocketService.isEnabled()) {
+    return { skipped: true, syncedCount: 0 };
+  }
+
+  const activeShipments = await Shipment.find({
+    waybillNumber: { $type: "string", $gt: "" },
+    status: {
+      $in: [
+        "AWB Assigned",
+        "Pickup Scheduled",
+        "Manifested",
+        "Picked Up",
+        "In Transit",
+        "Out for Delivery",
+        "NDR",
+        "RTO Initiated",
+      ],
+    },
+  }).limit(50);
+
+  let syncedCount = 0;
+  for (const shipment of activeShipments) {
+    try {
+      const result = await shiprocketService.trackByAwb(shipment.waybillNumber);
+      const td = result?.tracking_data || {};
+      const trackInfo = td.shipment_track?.[0] || {};
+      const scans = Array.isArray(td.shipment_track_activities)
+        ? td.shipment_track_activities.map((a) => ({
+            date: a.date || "",
+            activity: a.activity || "",
+            location: a.location || "",
+            status: a["sr-status-label"] || a.status || "",
+          }))
+        : [];
+      const rawStatus = trackInfo.current_status || td.shipment_status_label || "";
+      const statusId = td.shipment_status ?? trackInfo.current_status_id ?? null;
+      const mappedStatus = normalizeShiprocketStatus(statusId, rawStatus, shipment.status);
+
+      await applyShipmentStatusTransition(shipment, {
+        mappedStatus,
+        statusId,
+        rawStatus,
+        courierName: trackInfo.courier_name || "",
+        etd: td.etd || trackInfo.edd || "",
+        scans,
+        timestamp: new Date().toISOString(),
+      });
+      syncedCount += 1;
+    } catch (err) {
+      console.warn(`[Shiprocket Sync] Failed for ${shipment.waybillNumber}:`, err.message);
+    }
+  }
+
+  return { skipped: false, syncedCount };
 };
 
 exports.trackingWebhook = async (req, res) => {
@@ -1077,15 +1893,13 @@ exports.trackingWebhook = async (req, res) => {
       const incomingSecret =
         req.headers["x-api-key"] ||
         req.headers["x-webhook-secret"] ||
-        req.query?.secret ||
         "";
-      const expectedBuf = Buffer.from(String(webhookSecret), "utf8");
-      const incomingBuf = Buffer.from(String(incomingSecret), "utf8");
-      if (
-        !incomingSecret ||
-        expectedBuf.length !== incomingBuf.length ||
-        !crypto.timingSafeEqual(expectedBuf, incomingBuf)
-      ) {
+      if (!incomingSecret) {
+        return res.status(401).json({ success: false, message: "Unauthorized webhook" });
+      }
+      const expectedHash = crypto.createHash("sha256").update(String(webhookSecret), "utf8").digest();
+      const incomingHash = crypto.createHash("sha256").update(String(incomingSecret), "utf8").digest();
+      if (!crypto.timingSafeEqual(expectedHash, incomingHash)) {
         return res.status(401).json({ success: false, message: "Unauthorized webhook" });
       }
     }
@@ -1134,169 +1948,29 @@ exports.trackingWebhook = async (req, res) => {
       });
     }
 
-    const previousStatus = shipment.status;
-    const mappedStatus = normalizeShiprocketStatus(statusId, rawStatus, previousStatus);
+    const mappedStatus = normalizeShiprocketStatus(statusId, rawStatus, shipment.status);
+    const transition = await applyShipmentStatusTransition(shipment, {
+      mappedStatus,
+      statusId,
+      rawStatus,
+      courierName,
+      etd,
+      scans,
+      timestamp: payload.current_timestamp || "",
+    });
 
-    if (previousStatus === mappedStatus) {
+    if (transition.duplicate) {
       return res.status(200).json({
         success: true,
-        message: `Duplicate status ignored for AWB ${waybill || shipment.waybillNumber}`,
-        data: { waybill: waybill || shipment.waybillNumber, status: mappedStatus, duplicate: true },
+        message: `Duplicate status ignored for AWB ${transition.waybill}`,
+        data: { waybill: transition.waybill, status: transition.status, duplicate: true },
       });
-    }
-
-    shipment.status = mappedStatus;
-    if (statusId !== null && !Number.isNaN(Number(statusId))) shipment.rawStatusId = Number(statusId);
-    if (rawStatus) shipment.rawStatusText = String(rawStatus);
-    if (courierName) {
-      shipment.courierName = courierName;
-      shipment.courier = courierName;
-    }
-    if (etd) shipment.etd = String(etd);
-    if (scans.length > 0) shipment.scans = scans;
-    shipment.lastWebhookEventHash = `${mappedStatus}:${payload.current_timestamp || ""}`;
-    await shipment.save();
-
-    const activeWaybill = waybill || shipment.waybillNumber || String(srOrderId);
-    const activeCourier = shipment.courierName || "Shiprocket";
-
-    if (shipment.order) {
-      const order = await Order.findById(shipment.order);
-      if (order) {
-        if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
-        const isReverse =
-          shipment.direction === "reverse" ||
-          shipment.paymentMode === "Pickup" ||
-          shipment.paymentMode === "Reverse";
-
-        if (isReverse) {
-          if (mappedStatus === "Picked Up" && order.returnStatus !== "Picked Up") {
-            order.returnStatus = "Picked Up";
-            order.statusHistory.push({
-              status: order.orderStatus,
-              note: `Return item picked up via ${activeCourier} (AWB: ${activeWaybill})`,
-            });
-            await order.save();
-
-            await Notification.create({
-              user: order.user,
-              title: "Return Item Picked Up",
-              message: `Your return item for order ${order.orderNumber} was picked up by ${activeCourier}.`,
-              type: "order",
-              link: `/dashboard/orders/${order._id}`,
-            }).catch(() => {});
-
-            emailCustomerOrderStatusUpdate(order, {
-              newStatus: order.orderStatus,
-              note: `Return item picked up by ${activeCourier} (AWB: ${activeWaybill})`,
-            }).catch((err) => console.error("[EmailService] Return pickup email error:", err.message));
-          } else if (
-            (mappedStatus === "Delivered" || mappedStatus === "Returned") &&
-            order.returnStatus !== "Returned"
-          ) {
-            order.returnStatus = "Returned";
-            order.statusHistory.push({
-              status: order.orderStatus,
-              note: `Return package received at warehouse (AWB: ${activeWaybill}). Awaiting inspection.`,
-            });
-            await order.save();
-
-            await Notification.create({
-              user: order.user,
-              title: "Return Package Received at Warehouse",
-              message: `Return package for order ${order.orderNumber} arrived at warehouse and is pending inspection.`,
-              type: "order",
-              link: `/dashboard/orders/${order._id}`,
-            }).catch(() => {});
-
-            emailCustomerOrderStatusUpdate(order, {
-              newStatus: order.orderStatus,
-              note: `Return package received at warehouse (AWB: ${activeWaybill}). Awaiting inspection.`,
-            }).catch((err) => console.error("[EmailService] Return warehouse email error:", err.message));
-          }
-        } else {
-          // Forward logistics lifecycle
-          if (mappedStatus === "Delivered" && !order.isDelivered) {
-            order.orderStatus = "delivered";
-            order.isDelivered = true;
-            order.deliveredAt = new Date();
-            if (order.paymentMethod === "cod" && !order.isPaid) {
-              order.isPaid = true;
-              order.paidAt = new Date();
-              order.paymentStatus = "captured";
-            }
-            order.statusHistory.push({
-              status: "delivered",
-              note: `Delivered via ${activeCourier} (AWB: ${activeWaybill})`,
-            });
-            await order.save();
-
-            const deliveredChildren = await SubOrder.find({ parentOrder: order._id });
-            for (const child of deliveredChildren) {
-              child.orderStatus = "delivered";
-              if (child.paymentMethod === "cod") {
-                child.paymentStatus = "captured";
-              }
-              await handleSubOrderDelivery({ subOrder: child });
-              await child.save();
-            }
-
-            emailCustomerOrderStatusUpdate(order, {
-              newStatus: "delivered",
-              note: `Delivered via ${activeCourier} (AWB: ${activeWaybill})`,
-              trackingNumber: activeWaybill,
-            }).catch((err) => console.error("[EmailService] Delivered webhook email error:", err.message));
-          } else if (
-            ["Picked Up", "In Transit", "Out for Delivery"].includes(mappedStatus) &&
-            ["pending", "processing"].includes(order.orderStatus)
-          ) {
-            order.orderStatus = "shipped";
-            order.statusHistory.push({
-              status: "shipped",
-              note: `Dispatched via ${activeCourier} — ${mappedStatus} (AWB: ${activeWaybill})`,
-            });
-            await order.save();
-
-            emailCustomerOrderStatusUpdate(order, {
-              newStatus: "shipped",
-              note: `Dispatched and ${mappedStatus.toLowerCase()} via ${activeCourier} (AWB: ${activeWaybill})`,
-              trackingNumber: order.trackingNumber || activeWaybill,
-            }).catch((err) => console.error("[EmailService] Shipped webhook email error:", err.message));
-          }
-
-          if (mappedStatus === "Out for Delivery") {
-            await Notification.create({
-              user: order.user,
-              title: "Out for Delivery Today",
-              message: `Your order ${order.orderNumber} is out for delivery via ${activeCourier} (AWB: ${activeWaybill}).`,
-              type: "order",
-              link: `/dashboard/orders/${order._id}`,
-            }).catch(() => {});
-          } else if (mappedStatus === "NDR") {
-            const ndrReason = scans[0]?.activity || rawStatus || "Delivery attempt unsuccessful";
-            order.statusHistory.push({
-              status: order.orderStatus,
-              note: `NDR reported by ${activeCourier} (AWB: ${activeWaybill}): ${ndrReason}`,
-            });
-            await order.save();
-          } else if (
-            ["RTO Initiated", "RTO Delivered", "RTO"].includes(mappedStatus) &&
-            !["cancelled", "refunded", "delivered"].includes(order.orderStatus)
-          ) {
-            order.statusHistory.push({
-              status: order.orderStatus,
-              note: `Shipment marked ${mappedStatus} by ${activeCourier} (AWB: ${activeWaybill})`,
-            });
-            await order.save();
-          }
-        }
-      }
     }
 
     return res.status(200).json({
       success: true,
-      message: `Webhook processed for AWB ${activeWaybill}`,
-      data: { waybill: activeWaybill, status: mappedStatus },
+      message: `Webhook processed for AWB ${transition.waybill}`,
+      data: { waybill: transition.waybill, status: transition.status },
     });
   } catch (error) {
     console.error("[Shiprocket] Webhook processing error:", error);

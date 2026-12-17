@@ -140,6 +140,9 @@ const updateSellerProfile = asyncHandler(async (req, res) => {
 
   if (businessName !== undefined) user.sellerProfile.businessName = businessName.trim();
   if (storeBio !== undefined) user.sellerProfile.storeBio = storeBio.trim();
+  if (req.body.shiprocketPickupLocation !== undefined) {
+    user.sellerProfile.shiprocketPickupLocation = String(req.body.shiprocketPickupLocation).trim();
+  }
 
   let hasKycUpdate = false;
 

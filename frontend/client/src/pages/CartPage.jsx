@@ -24,7 +24,7 @@ const parseGstRate = (rateStr) => {
 };
 
 const FREE_SHIPPING_THRESHOLD = 999;
-const FLAT_SHIPPING_RATE = 49;
+const FLAT_SHIPPING_RATE = Number(import.meta.env.VITE_FLAT_SHIPPING_RATE) || 99;
 
 const CartPage = () => {
   const dispatch = useDispatch();

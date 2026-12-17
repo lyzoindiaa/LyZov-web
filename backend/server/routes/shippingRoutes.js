@@ -35,8 +35,9 @@ router.post("/return/:orderId", protect, authorize("seller", "admin"), shippingC
 router.post("/cancel/:waybill", protect, authorize("seller", "admin"), shippingController.cancelOrder);
 router.post("/pickup-location", protect, authorize("seller", "admin"), shippingController.registerPickupLocation);
 
-// Live tracking (Public)
+// Live tracking & status reconciliation
 router.get("/track/:waybill", publicShippingLimiter, shippingController.trackOrder);
+router.post("/sync/:identifier", protect, authorize("seller", "admin"), shippingController.syncShipmentStatus);
 
 // Shiprocket tracking webhook (Authenticated via x-api-key)
 router.post("/webhook", shippingController.trackingWebhook);

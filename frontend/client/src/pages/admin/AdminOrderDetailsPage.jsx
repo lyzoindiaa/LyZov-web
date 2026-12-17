@@ -44,6 +44,8 @@ const AdminOrderDetailsPage = () => {
   const [order, setOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isApprovingReturn, setIsApprovingReturn] = useState(false);
+  const [isRejectingReturn, setIsRejectingReturn] = useState(false);
+  const [isRefundingReturn, setIsRefundingReturn] = useState(false);
   const [isProcessingExchange, setIsProcessingExchange] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
@@ -72,6 +74,7 @@ const AdminOrderDetailsPage = () => {
   const [isSchedulingPickup, setIsSchedulingPickup] = useState(false);
   const [isFetchingDoc, setIsFetchingDoc] = useState("");
   const [isCancellingShipment, setIsCancellingShipment] = useState(false);
+  const [isSyncingStatus, setIsSyncingStatus] = useState(false);
 
   const [selectedTemplate, setSelectedTemplate] = useState("standard");
   const [emailSubject, setEmailSubject] = useState("");
@@ -146,29 +149,40 @@ const AdminOrderDetailsPage = () => {
         setEmailSubject(initialTpl.subject);
         setEmailBody(initialTpl.body);
 
-        // Pre-populate Shiprocket package dimensions from ordered products if available
-        const firstProd = o.items?.[0]?.product && typeof o.items[0].product === "object" ? o.items[0].product : null;
-        if (firstProd) {
-          if (firstProd.weight) {
-            const m = String(firstProd.weight).match(/\d+(\.\d+)?/);
+        // Pre-populate Shiprocket package dimensions across all ordered products
+        let totalWeightKg = 0;
+        let maxL = 0;
+        let maxB = 0;
+        let sumH = 0;
+        for (const item of o.items || []) {
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const prod = item.product && typeof item.product === "object" ? item.product : null;
+          if (prod?.weight) {
+            const m = String(prod.weight).match(/\d+(\.\d+)?/);
             if (m) {
               const num = parseFloat(m[0]);
-              const kg = String(firstProd.weight).toLowerCase().includes("g") && !String(firstProd.weight).toLowerCase().includes("kg")
-                ? Math.max(0.1, num / 1000)
-                : num > 25 ? num / 1000 : num;
-              setSrWeightKg(String(Number(kg.toFixed(2))));
+              const rawLower = String(prod.weight).toLowerCase();
+              const kg = rawLower.includes("kg")
+                ? num
+                : rawLower.includes("g")
+                ? num / 1000
+                : num > 25
+                ? num / 1000
+                : num;
+              totalWeightKg += kg * qty;
             }
           }
-          if (firstProd.packagingSizeLength || firstProd.productSizeLength) {
-            setSrLengthCm(String(parseFloat(firstProd.packagingSizeLength || firstProd.productSizeLength) || 20));
-          }
-          if (firstProd.packagingSizeWidth || firstProd.productSizeWidth) {
-            setSrBreadthCm(String(parseFloat(firstProd.packagingSizeWidth || firstProd.productSizeWidth) || 15));
-          }
-          if (firstProd.packagingSizeHeight || firstProd.productSizeHeight) {
-            setSrHeightCm(String(parseFloat(firstProd.packagingSizeHeight || firstProd.productSizeHeight) || 10));
-          }
+          const l = parseFloat(prod?.packagingSizeLength || prod?.productSizeLength);
+          const b = parseFloat(prod?.packagingSizeWidth || prod?.productSizeWidth);
+          const h = parseFloat(prod?.packagingSizeHeight || prod?.productSizeHeight);
+          if (Number.isFinite(l) && l > 0) maxL = Math.max(maxL, l);
+          if (Number.isFinite(b) && b > 0) maxB = Math.max(maxB, b);
+          if (Number.isFinite(h) && h > 0) sumH += h * qty;
         }
+        if (totalWeightKg > 0) setSrWeightKg(String(Number(Math.max(0.1, totalWeightKg).toFixed(2))));
+        if (maxL > 0) setSrLengthCm(String(maxL));
+        if (maxB > 0) setSrBreadthCm(String(maxB));
+        if (sumH > 0) setSrHeightCm(String(sumH));
       }
     } catch (err) {
       if (!silent) {
@@ -440,6 +454,20 @@ const AdminOrderDetailsPage = () => {
     }
   };
 
+  const handleSyncLiveStatus = async (shipment) => {
+    const identifier = shipment.waybillNumber || shipment.shiprocketShipmentId || shipment._id;
+    try {
+      setIsSyncingStatus(true);
+      const res = await shippingService.syncShipmentStatus(identifier);
+      toast.success(res?.message || "Synced latest tracking status from Shiprocket!");
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not sync live status");
+    } finally {
+      setIsSyncingStatus(false);
+    }
+  };
+
   const handleApproveReturn = async () => {
     try {
       setIsApprovingReturn(true);
@@ -450,6 +478,36 @@ const AdminOrderDetailsPage = () => {
       toast.error("Approval failed: " + (err.response?.data?.message || err.message));
     } finally {
       setIsApprovingReturn(false);
+    }
+  };
+
+  const handleRejectReturn = async () => {
+    const reason = window.prompt("Enter reason for declining this return request:", "Item not eligible for return");
+    if (reason === null) return;
+    try {
+      setIsRejectingReturn(true);
+      await orderService.rejectReturn(orderId, { reason: reason.trim() });
+      toast.success("Return request declined.");
+      loadOrder();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not reject return request");
+    } finally {
+      setIsRejectingReturn(false);
+    }
+  };
+
+  const handleCompleteReturnRefund = async () => {
+    try {
+      setIsRefundingReturn(true);
+      await orderService.completeReturnRefund(orderId, {
+        note: "Return received & verified — refund issued",
+      });
+      toast.success("Return completed, stock restored & refund issued! ✓");
+      loadOrder();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to complete return refund");
+    } finally {
+      setIsRefundingReturn(false);
     }
   };
 
@@ -494,6 +552,53 @@ const AdminOrderDetailsPage = () => {
 
   return (
     <>
+      {/* ── Rendered Email Preview Modal ── */}
+      <Modal
+        isOpen={showPreviewModal}
+        onClose={() => setShowPreviewModal(false)}
+        title="Shipment Email Preview"
+        size="md"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="rounded-xl border border-hairline bg-[var(--bg-subtle)] p-3.5 text-xs dark:border-hairline-dark flex flex-col gap-1.5">
+            <div>
+              <span className="font-bold text-stone uppercase">To: </span>
+              <span className="font-semibold text-[var(--ink)]">{previewData?.recipientEmail || order?.user?.email || "Customer"}</span>
+            </div>
+            <div>
+              <span className="font-bold text-stone uppercase">Subject: </span>
+              <span className="font-semibold text-[var(--ink)]">{emailSubject || previewData?.emailSubject}</span>
+            </div>
+            {(trackingUrlInput || previewData?.trackingUrl) && (
+              <div className="truncate">
+                <span className="font-bold text-stone uppercase">Tracking URL: </span>
+                <span className="text-[var(--accent)]">{trackingUrlInput || previewData?.trackingUrl}</span>
+              </div>
+            )}
+          </div>
+
+          <pre className="whitespace-pre-wrap rounded-xl border border-border bg-[var(--surface)] p-4 text-xs leading-relaxed font-sans text-[var(--ink)] max-h-64 overflow-y-auto">
+            {emailBody || previewData?.emailBody}
+          </pre>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={() => setShowPreviewModal(false)}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isSendingEmail}
+              onClick={async () => {
+                setShowPreviewModal(false);
+                await handleSaveShipment({ sendEmail: true });
+              }}
+            >
+              Send This Email Now
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* ── Delivered confirmation modal (uses app's Modal component) ── */}
       <Modal
         isOpen={showDeliveredModal}
@@ -620,18 +725,40 @@ const AdminOrderDetailsPage = () => {
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {order.returnStatus === "Requested" && (
-                  <button
-                    type="button"
-                    disabled={isApprovingReturn}
-                    onClick={handleApproveReturn}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <CheckCircle size={14} />
-                    {isApprovingReturn ? "Scheduling..." : "Approve Return & Schedule Shiprocket Pickup"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={isApprovingReturn || isRejectingReturn}
+                      onClick={handleApproveReturn}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle size={14} />
+                      {isApprovingReturn ? "Scheduling..." : "Approve Return (Auto-Schedule Pickup)"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isApprovingReturn || isRejectingReturn}
+                      onClick={handleRejectReturn}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {isRejectingReturn ? "Declining..." : "Reject Return"}
+                    </button>
+                  </>
                 )}
+                {!order.isExchange &&
+                  ["Approved", "Picked Up", "Returned"].includes(order.returnStatus) && (
+                    <button
+                      type="button"
+                      disabled={isRefundingReturn}
+                      onClick={handleCompleteReturnRefund}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <CheckCircle size={14} />
+                      {isRefundingReturn ? "Issuing Refund..." : "Complete Return & Issue Refund"}
+                    </button>
+                  )}
                 {order.isExchange &&
                   ["Approved", "Picked Up", "Returned"].includes(order.returnStatus) && (
                     <button
@@ -641,7 +768,7 @@ const AdminOrderDetailsPage = () => {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                     >
                       <RefreshCw size={14} className={isProcessingExchange ? "animate-spin" : ""} />
-                      {isProcessingExchange ? "Creating Replacement..." : "Process Exchange (Create Replacement Order)"}
+                      {isProcessingExchange ? "Creating Replacement..." : "Process Exchange (Auto-Ship Replacement)"}
                     </button>
                   )}
               </div>
@@ -763,11 +890,16 @@ const AdminOrderDetailsPage = () => {
                               <span className="text-[11px] font-bold uppercase tracking-wider text-stone">
                                 {forwardShipment.courierName || "Shiprocket"} · {forwardShipment.status}
                               </span>
-                              {forwardShipment.isTest && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                                  Simulated
+                              <div className="flex items-center gap-1.5">
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                  Auto-Shipped
                                 </span>
-                              )}
+                                {forwardShipment.isTest && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                    Simulated
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             {forwardShipment.waybillNumber ? (
                               <div className="flex items-center justify-between gap-2">
@@ -854,6 +986,15 @@ const AdminOrderDetailsPage = () => {
                               >
                                 <FileText size={13} />
                                 {isFetchingDoc === "manifest" ? "Loading..." : "Manifest PDF"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSyncLiveStatus(forwardShipment)}
+                                disabled={isSyncingStatus}
+                                className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                              >
+                                <RefreshCw size={13} className={isSyncingStatus ? "animate-spin" : ""} />
+                                {isSyncingStatus ? "Refreshing Status..." : "Refresh Live Status from Shiprocket"}
                               </button>
                             </div>
                           )}
@@ -1234,14 +1375,48 @@ const AdminOrderDetailsPage = () => {
               )}
 
                     {reverseShipment && (
-                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/30">
-                        <p className="font-bold text-amber-900 dark:text-amber-200">
-                          Reverse Return Shipment ({reverseShipment.status})
-                        </p>
-                        <p className="mt-0.5 text-stone">
-                          AWB: <span className="font-mono font-semibold">{reverseShipment.waybillNumber || "Pending"}</span>
-                          {reverseShipment.shiprocketOrderId ? ` · SR #${reverseShipment.shiprocketOrderId}` : ""}
-                        </p>
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/30 flex flex-col gap-2">
+                        <div>
+                          <p className="font-bold text-amber-900 dark:text-amber-200">
+                            Reverse Return Shipment ({reverseShipment.status})
+                          </p>
+                          <p className="mt-0.5 text-stone">
+                            AWB: <span className="font-mono font-semibold">{reverseShipment.waybillNumber || "Pending"}</span>
+                            {reverseShipment.shiprocketOrderId ? ` · SR #${reverseShipment.shiprocketOrderId}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {!reverseShipment.waybillNumber && (
+                            <button
+                              type="button"
+                              onClick={() => handleRetryAwb(reverseShipment._id)}
+                              disabled={isRetryingAwb}
+                              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {isRetryingAwb ? "Assigning..." : "Retry Reverse AWB"}
+                            </button>
+                          )}
+                          {reverseShipment.waybillNumber && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShipmentDoc("label", reverseShipment)}
+                                disabled={isFetchingDoc === "label"}
+                                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] dark:bg-stone-900"
+                              >
+                                Return Label PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSyncLiveStatus(reverseShipment)}
+                                disabled={isSyncingStatus}
+                                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] dark:bg-stone-900"
+                              >
+                                Refresh Status
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

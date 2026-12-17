@@ -15,15 +15,18 @@ const Product = require("../models/Product");
 const Notification = require("../models/Notification");
 const User = require("../models/User");
 const SubOrder = require("../models/SubOrder");
+const Payout = require("../models/Payout");
 const shiprocketService = require("../services/shiprocketService");
+const razorpayConfig = require("../config/razorpay");
 
 // Helper to mock express req, res & next
-function createMockReqRes({ user, params = {}, body = {}, query = {} } = {}) {
+function createMockReqRes({ user, params = {}, body = {}, query = {}, headers = {} } = {}) {
   const req = {
     user: user || { _id: new mongoose.Types.ObjectId(), role: "customer" },
     params,
     body,
     query,
+    headers,
   };
 
   let statusCode = 200;
@@ -61,8 +64,10 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
 
   let originalOrderFindById;
   let originalOrderFindOne;
+  let originalOrderFindOneAndUpdate;
   let originalOrderSave;
   let originalShipmentFindOne;
+  let originalShipmentCountDocuments;
   let originalShipmentSave;
   let originalUserFindById;
   let originalProductFindByIdAndUpdate;
@@ -71,16 +76,33 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   let originalShiprocketCancelAwbs;
   let originalShiprocketCancelOrders;
   let originalShiprocketCreateReturn;
-  let originalStripeRefund;
   let originalSubOrderFind;
+  let originalSubOrderFindOne;
+  let originalSubOrderCreate;
+  let originalSubOrderFindByIdAndUpdate;
+  let originalSubOrderUpdateMany;
+  let originalPayoutFindByIdAndUpdate;
+  let savedEnv = {};
 
   beforeEach(() => {
+    savedEnv = {
+      SHIPROCKET_ENABLED: process.env.SHIPROCKET_ENABLED,
+      SHIPROCKET_AUTO_SHIP: process.env.SHIPROCKET_AUTO_SHIP,
+      SHIPROCKET_AUTO_PICKUP: process.env.SHIPROCKET_AUTO_PICKUP,
+      SHIPROCKET_WEBHOOK_SECRET: process.env.SHIPROCKET_WEBHOOK_SECRET,
+      RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
+      RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+    };
+    process.env.SHIPROCKET_ENABLED = "false";
+    delete process.env.SHIPROCKET_WEBHOOK_SECRET;
+
     // Save original methods
     originalOrderFindById = Order.findById;
     originalOrderFindOne = Order.findOne;
     originalOrderFindOneAndUpdate = Order.findOneAndUpdate;
     originalOrderSave = Order.prototype.save;
     originalShipmentFindOne = Shipment.findOne;
+    originalShipmentCountDocuments = Shipment.countDocuments;
     originalShipmentSave = Shipment.prototype.save;
     originalUserFindById = User.findById;
     originalProductFindByIdAndUpdate = Product.findByIdAndUpdate;
@@ -90,6 +112,11 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     originalShiprocketCancelOrders = shiprocketService.cancelOrders;
     originalShiprocketCreateReturn = shiprocketService.createReturnOrder;
     originalSubOrderFind = SubOrder.find;
+    originalSubOrderFindOne = SubOrder.findOne;
+    originalSubOrderCreate = SubOrder.create;
+    originalSubOrderFindByIdAndUpdate = SubOrder.findByIdAndUpdate;
+    originalSubOrderUpdateMany = SubOrder.updateMany;
+    originalPayoutFindByIdAndUpdate = Payout.findByIdAndUpdate;
 
     // Default mocks
     Notification.create = async () => ({ _id: new mongoose.Types.ObjectId() });
@@ -97,8 +124,15 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     Product.findByIdAndUpdate = async () => ({ _id: productId, stock: 10 });
     Product.findOneAndUpdate = async () => ({ _id: productId, stock: 10 });
     Order.prototype.save = async function () { return this; };
+    Shipment.findOne = async () => null;
+    Shipment.countDocuments = async () => 0;
     Shipment.prototype.save = async function () { return this; };
     SubOrder.find = async () => [];
+    SubOrder.findOne = async () => null;
+    SubOrder.create = async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc });
+    SubOrder.findByIdAndUpdate = async () => ({});
+    SubOrder.updateMany = async () => ({});
+    Payout.findByIdAndUpdate = async () => ({});
 
     Order.findOneAndUpdate = async (query, update) => {
       const order = await Order.findById(query._id);
@@ -114,12 +148,18 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
   });
 
   afterEach(() => {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+
     // Restore original methods
     Order.findById = originalOrderFindById;
     Order.findOne = originalOrderFindOne;
     Order.findOneAndUpdate = originalOrderFindOneAndUpdate;
     Order.prototype.save = originalOrderSave;
     Shipment.findOne = originalShipmentFindOne;
+    Shipment.countDocuments = originalShipmentCountDocuments;
     Shipment.prototype.save = originalShipmentSave;
     User.findById = originalUserFindById;
     Product.findByIdAndUpdate = originalProductFindByIdAndUpdate;
@@ -129,6 +169,11 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     shiprocketService.cancelOrders = originalShiprocketCancelOrders;
     shiprocketService.createReturnOrder = originalShiprocketCreateReturn;
     SubOrder.find = originalSubOrderFind;
+    SubOrder.findOne = originalSubOrderFindOne;
+    SubOrder.create = originalSubOrderCreate;
+    SubOrder.findByIdAndUpdate = originalSubOrderFindByIdAndUpdate;
+    SubOrder.updateMany = originalSubOrderUpdateMany;
+    Payout.findByIdAndUpdate = originalPayoutFindByIdAndUpdate;
   });
 
   // -------------------------------------------------------------
@@ -516,6 +561,18 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
       return this;
     };
 
+    let createdReplacementSubOrder = null;
+    SubOrder.create = async (doc) => {
+      createdReplacementSubOrder = { _id: new mongoose.Types.ObjectId(), ...doc };
+      return createdReplacementSubOrder;
+    };
+
+    let autoReplacementShipment = null;
+    Shipment.prototype.save = async function () {
+      autoReplacementShipment = this;
+      return this;
+    };
+
     const { req, res, next } = createMockReqRes({
       user: adminUser,
       params: { id: mockOrder._id.toString() },
@@ -543,5 +600,132 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     assert.strictEqual(replacementOrderSaved.orderStatus, "processing");
     assert.match(replacementOrderSaved.orderNumber, /^NC-EXC-/);
     assert.strictEqual(replacementOrderSaved.items[0].size, "L", "Replacement item should reflect new size");
+    assert.ok(createdReplacementSubOrder, "Seller SubOrder must be created for replacement order");
+    assert.strictEqual(replacementOrderSaved.hasSubOrders, true);
+    assert.ok(autoReplacementShipment, "Replacement order must automatically manifest a Shiprocket shipment");
+    assert.ok(replacementOrderSaved.trackingNumber, "Replacement order must have auto-assigned tracking AWB");
+    assert.strictEqual(replacementOrderSaved.shippingPlatform, "shiprocket");
+  });
+
+  // -------------------------------------------------------------
+  // RET-06: Admin/Seller rejects pending return request
+  // -------------------------------------------------------------
+  test("RET-06: rejectReturn transitions Requested -> Rejected and records reason in statusHistory", async () => {
+    const mockOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-TEST-RET06",
+      user: userId,
+      orderStatus: "delivered",
+      returnStatus: "Requested",
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    Order.findById = async () => mockOrder;
+
+    const { req, res, next } = createMockReqRes({
+      user: adminUser,
+      params: { id: mockOrder._id.toString() },
+      body: { reason: "Tags removed from garment" },
+    });
+
+    await orderController.rejectReturn(req, res, next);
+
+    assert.strictEqual(res.getStatusCode(), 200);
+    assert.strictEqual(mockOrder.returnStatus, "Rejected");
+    assert.ok(
+      mockOrder.statusHistory.some((h) => h.note.includes("Tags removed from garment")),
+      "Rejection reason must be recorded in statusHistory"
+    );
+  });
+
+  // -------------------------------------------------------------
+  // RET-07: Admin/Seller completes return inspection & issues refund
+  // -------------------------------------------------------------
+  test("RET-07: completeReturnRefund triggers Razorpay refund, restores stock, voids SubOrder payout, and sets Refunded", async () => {
+    process.env.RAZORPAY_KEY_ID = "rzp_test_return77";
+    process.env.RAZORPAY_KEY_SECRET = "test_secret_77";
+
+    const rzpClient = razorpayConfig.getRazorpay();
+    const originalRzpRefund = rzpClient.payments.refund;
+
+    let refundCallArgs = null;
+    rzpClient.payments.refund = async (paymentId, payload) => {
+      refundCallArgs = { paymentId, payload };
+      return { id: "rfnd_test_9911", status: "processed" };
+    };
+
+    try {
+      let stockRestored = false;
+      Product.findByIdAndUpdate = async (id, update) => {
+        if (update?.$inc?.stock > 0) stockRestored = true;
+        return { _id: id, stock: 11 };
+      };
+
+      const payoutId = new mongoose.Types.ObjectId();
+      let voidedPayout = false;
+      Payout.findByIdAndUpdate = async (id, update) => {
+        if (String(id) === String(payoutId) && update?.$set?.status === "refunded") {
+          voidedPayout = true;
+        }
+        return {};
+      };
+
+      const mockSubOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        subOrderNumber: "NC-TEST-RET07-S01",
+        orderStatus: "delivered",
+        returnStatus: "Returned",
+        payoutStatus: "cooling_off",
+        payoutId,
+        save: async function () { return this; },
+      };
+      SubOrder.find = async () => [mockSubOrder];
+
+      const mockOrder = {
+        _id: new mongoose.Types.ObjectId(),
+        orderNumber: "NC-TEST-RET07",
+        user: userId,
+        orderStatus: "delivered",
+        returnStatus: "Returned",
+        isExchange: false,
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        isPaid: true,
+        payment: {
+          razorpayPaymentId: "pay_test_8811",
+          amount: 299900,
+          refunds: [],
+        },
+        items: [{ product: productId, name: "Wool Coat", quantity: 1, price: 2999 }],
+        statusHistory: [],
+        save: async function () { return this; },
+      };
+
+      Order.findById = async () => mockOrder;
+
+      const { req, res, next } = createMockReqRes({
+        user: adminUser,
+        params: { id: mockOrder._id.toString() },
+        body: { note: "QC passed at warehouse", refundReference: "QC-OK-01" },
+      });
+
+      await orderController.completeReturnRefund(req, res, next);
+
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.ok(refundCallArgs, "Razorpay refund must be called");
+      assert.strictEqual(refundCallArgs.paymentId, "pay_test_8811");
+      assert.strictEqual(refundCallArgs.payload.amount, 299900);
+      assert.strictEqual(stockRestored, true, "Returned item stock must be restored");
+      assert.strictEqual(voidedPayout, true, "Linked seller payout must be voided");
+      assert.strictEqual(mockSubOrder.orderStatus, "refunded");
+      assert.strictEqual(mockSubOrder.payoutStatus, "refunded");
+      assert.strictEqual(mockOrder.returnStatus, "Refunded");
+      assert.strictEqual(mockOrder.orderStatus, "refunded");
+      assert.strictEqual(mockOrder.paymentStatus, "refunded");
+      assert.strictEqual(mockOrder.payment.refunds[0].refundId, "rfnd_test_9911");
+    } finally {
+      rzpClient.payments.refund = originalRzpRefund;
+    }
   });
 });

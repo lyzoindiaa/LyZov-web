@@ -8,9 +8,12 @@ mongoose.set("bufferCommands", false);
 const shiprocketService = require("../services/shiprocketService");
 const shippingController = require("../controllers/shippingController");
 const orderController = require("../controllers/orderController");
+const checkoutService = require("../services/checkoutService");
 const Shipment = require("../models/Shipment");
 const Order = require("../models/Order");
 const SubOrder = require("../models/SubOrder");
+const Cart = require("../models/Cart");
+const Product = require("../models/Product");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
 
@@ -50,6 +53,8 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
 
   beforeEach(async () => {
     savedEnv.SHIPROCKET_ENABLED = process.env.SHIPROCKET_ENABLED;
+    savedEnv.SHIPROCKET_AUTO_SHIP = process.env.SHIPROCKET_AUTO_SHIP;
+    savedEnv.SHIPROCKET_AUTO_PICKUP = process.env.SHIPROCKET_AUTO_PICKUP;
     savedEnv.SHIPROCKET_EMAIL = process.env.SHIPROCKET_EMAIL;
     savedEnv.SHIPROCKET_PASSWORD = process.env.SHIPROCKET_PASSWORD;
     savedEnv.SHIPROCKET_WEBHOOK_SECRET = process.env.SHIPROCKET_WEBHOOK_SECRET;
@@ -59,19 +64,33 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
 
     originals._fetch = shiprocketService._fetch;
     originals.OrderFindById = Order.findById;
+    originals.OrderFindOne = Order.findOne;
+    originals.OrderSave = Order.prototype.save;
     originals.ShipmentFindOne = Shipment.findOne;
     originals.ShipmentFindById = Shipment.findById;
     originals.ShipmentFindOneAndUpdate = Shipment.findOneAndUpdate;
+    originals.ShipmentCountDocuments = Shipment.countDocuments;
     originals.ShipmentSave = Shipment.prototype.save;
     originals.SubOrderFind = SubOrder.find;
+    originals.SubOrderFindOne = SubOrder.findOne;
+    originals.SubOrderFindById = SubOrder.findById;
     originals.SubOrderFindByIdAndUpdate = SubOrder.findByIdAndUpdate;
+    originals.SubOrderUpdateMany = SubOrder.updateMany;
+    originals.SubOrderExists = SubOrder.exists;
     originals.UserFindById = User.findById;
+    originals.CartFindOneAndUpdate = Cart.findOneAndUpdate;
     originals.NotificationCreate = Notification.create;
 
     await shiprocketService.clearTokenCache();
     Notification.create = async () => ({});
     SubOrder.find = async () => [];
+    SubOrder.findOne = async () => null;
+    SubOrder.findById = async () => null;
     SubOrder.findByIdAndUpdate = async () => ({});
+    SubOrder.updateMany = async () => ({});
+    SubOrder.exists = async () => null;
+    Shipment.countDocuments = async () => 0;
+    Cart.findOneAndUpdate = async () => ({});
     User.findById = async () => null;
     Order.prototype.save = async function () { return this; };
     Shipment.prototype.save = async function () { return this; };
@@ -85,13 +104,21 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
 
     shiprocketService._fetch = originals._fetch;
     Order.findById = originals.OrderFindById;
+    Order.findOne = originals.OrderFindOne;
+    Order.prototype.save = originals.OrderSave;
     Shipment.findOne = originals.ShipmentFindOne;
     Shipment.findById = originals.ShipmentFindById;
     Shipment.findOneAndUpdate = originals.ShipmentFindOneAndUpdate;
+    Shipment.countDocuments = originals.ShipmentCountDocuments;
     Shipment.prototype.save = originals.ShipmentSave;
     SubOrder.find = originals.SubOrderFind;
+    SubOrder.findOne = originals.SubOrderFindOne;
+    SubOrder.findById = originals.SubOrderFindById;
     SubOrder.findByIdAndUpdate = originals.SubOrderFindByIdAndUpdate;
+    SubOrder.updateMany = originals.SubOrderUpdateMany;
+    SubOrder.exists = originals.SubOrderExists;
     User.findById = originals.UserFindById;
+    Cart.findOneAndUpdate = originals.CartFindOneAndUpdate;
     Notification.create = originals.NotificationCreate;
     await shiprocketService.clearTokenCache();
   });
@@ -276,6 +303,7 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
 
   test("SR-05: createOrder manifests Adhoc order, assigns AWB, and syncs Order tracking fields", async () => {
     process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_AUTO_PICKUP = "false";
     process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
     process.env.SHIPROCKET_PASSWORD = "secret";
 
@@ -688,5 +716,450 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
       assert.strictEqual(res.getJson().data.duplicate, true);
       assert.strictEqual(orderSaves, 1);
     }
+  });
+
+  test("SR-13: Zero-click autoFulfillPlacedOrder & checkoutService.afterOrderPlaced manifest, assign AWB, schedule pickup, fetch label, and stay non-blocking on errors", async () => {
+    process.env.SHIPROCKET_ENABLED = "true";
+    delete process.env.SHIPROCKET_AUTO_SHIP; // defaults to true
+    delete process.env.SHIPROCKET_AUTO_PICKUP; // defaults to true
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+
+    const calledEndpoints = [];
+    shiprocketService._fetch = async (url) => {
+      calledEndpoints.push(url);
+      if (url.endsWith("/auth/login")) return jsonResponse(200, { token: "tok" });
+      if (url.endsWith("/orders/create/adhoc")) {
+        return jsonResponse(200, { order_id: 991001, shipment_id: 881001 });
+      }
+      if (url.endsWith("/courier/assign/awb")) {
+        return jsonResponse(200, {
+          awb_assign_status: 1,
+          response: { data: { awb_code: "SR-AUTO-991", courier_company_id: 14, courier_name: "Blue Dart Air" } },
+        });
+      }
+      if (url.endsWith("/courier/generate/pickup")) {
+        return jsonResponse(200, {
+          pickup_status: 1,
+          response: { pickup_scheduled_date: "2026-12-17", pickup_token_number: "PK-991" },
+        });
+      }
+      if (url.endsWith("/courier/generate/label")) {
+        return jsonResponse(200, { label_url: "https://cdn.shiprocket.in/labels/sr-auto-991.pdf" });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const sellerId = new mongoose.Types.ObjectId();
+    const customerId = new mongoose.Types.ObjectId();
+    User.findById = () => ({
+      select() { return this; },
+      lean: async () => ({
+        _id: sellerId,
+        name: "Studio Seller",
+        email: "seller@lyzov.com",
+        phone: "9898989898",
+        sellerProfile: { shiprocketPickupLocation: "SellerHub1", businessName: "Studio Seller Pvt Ltd" },
+      }),
+    });
+
+    const mockOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-AUTO-13",
+      user: { _id: customerId, name: "Aarav", email: "aarav@example.com" },
+      orderStatus: "pending",
+      paymentMethod: "razorpay",
+      itemsPrice: 2499,
+      totalPrice: 2499,
+      shippingAddress: {
+        fullName: "Aarav Mehta",
+        addressLine1: "42 MG Road",
+        city: "Bengaluru",
+        state: "Karnataka",
+        postalCode: "560001",
+        phone: "9123456780",
+      },
+      items: [{ name: "Linen Suit", quantity: 1, price: 2499, seller: sellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    let savedShipment = null;
+    Shipment.findOne = async () => null;
+    Shipment.prototype.save = async function () {
+      savedShipment = this;
+      return this;
+    };
+
+    await checkoutService.afterOrderPlaced({
+      user: { _id: customerId, email: "aarav@example.com", name: "Aarav" },
+      order: mockOrder,
+    });
+
+    assert.ok(savedShipment, "Auto-ship must create a Shipment record automatically");
+    assert.strictEqual(savedShipment.waybillNumber, "SR-AUTO-991");
+    assert.strictEqual(savedShipment.status, "Pickup Scheduled");
+    assert.strictEqual(savedShipment.pickupWarehouseName, "SellerHub1");
+    assert.strictEqual(savedShipment.labelUrl, "https://cdn.shiprocket.in/labels/sr-auto-991.pdf");
+    assert.strictEqual(mockOrder.trackingNumber, "SR-AUTO-991");
+    assert.strictEqual(mockOrder.orderStatus, "processing");
+    assert.ok(calledEndpoints.some((u) => u.endsWith("/courier/generate/pickup")));
+    assert.ok(calledEndpoints.some((u) => u.endsWith("/courier/generate/label")));
+
+    // Failure resilience: if Shiprocket errors on autoFulfillPlacedOrder, checkout still completes cleanly
+    shiprocketService._fetch = async () => jsonResponse(500, { message: "Upstream gateway timeout" });
+    const failingOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-AUTO-FAIL",
+      user: customerId,
+      orderStatus: "pending",
+      paymentMethod: "cod",
+      totalPrice: 999,
+      shippingAddress: mockOrder.shippingAddress,
+      items: [{ name: "Belt", quantity: 1, price: 999 }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    const failResult = await shippingController.autoFulfillPlacedOrder(failingOrder, { _id: customerId });
+    assert.strictEqual(failResult.success, false);
+    assert.match(failResult.error, /Shiprocket|timeout/i);
+  });
+
+  test("SR-14: Seller SubOrder._id resolution succeeds for owner and returns 403 IDOR Forbidden for non-owner", async () => {
+    process.env.SHIPROCKET_ENABLED = "false";
+    const ownerSellerId = new mongoose.Types.ObjectId();
+    const attackerSellerId = new mongoose.Types.ObjectId();
+    const parentOrderId = new mongoose.Types.ObjectId();
+    const ownedSubOrderId = new mongoose.Types.ObjectId();
+
+    const parentOrder = {
+      _id: parentOrderId,
+      orderNumber: "NC-MULTI-14",
+      user: { _id: new mongoose.Types.ObjectId(), name: "Karan", email: "karan@example.com" },
+      orderStatus: "pending",
+      paymentMethod: "cod",
+      hasSubOrders: true,
+      subOrders: [ownedSubOrderId],
+      shippingAddress: {
+        fullName: "Karan Johar",
+        addressLine1: "1 Bandra West",
+        city: "Mumbai",
+        state: "MH",
+        postalCode: "400050",
+        phone: "9876543211",
+      },
+      items: [{ name: "Blazer", quantity: 1, price: 3000, seller: ownerSellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    const ownedSubOrder = {
+      _id: ownedSubOrderId,
+      parentOrder: parentOrderId,
+      subOrderNumber: "NC-MULTI-14-S01",
+      seller: ownerSellerId,
+      orderStatus: "pending",
+      paymentMethod: "cod",
+      totalPrice: 3000,
+      shippingAddress: parentOrder.shippingAddress,
+      items: [{ name: "Blazer", quantity: 1, price: 3000, seller: ownerSellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    Order.findById = async (id) => (String(id) === String(parentOrderId) ? parentOrder : null);
+    SubOrder.findOne = async (q) => {
+      if (q?._id && String(q._id) === String(ownedSubOrderId)) return ownedSubOrder;
+      return null;
+    };
+    Shipment.findOne = async () => null;
+
+    // 1. Different seller attempts to ship owner's SubOrder -> 403 Forbidden
+    {
+      const { req, res } = createMockReqRes({
+        params: { orderId: ownedSubOrderId.toString() },
+        user: { _id: attackerSellerId, role: "seller" },
+        body: {},
+      });
+      await shippingController.createOrder(req, res);
+      assert.strictEqual(res.getStatusCode(), 403);
+    }
+
+    // 2. Owner seller ships via SubOrder._id -> 201 Created and syncs SubOrder
+    {
+      const { req, res } = createMockReqRes({
+        params: { orderId: ownedSubOrderId.toString() },
+        user: { _id: ownerSellerId, role: "seller" },
+        body: {},
+      });
+      await shippingController.createOrder(req, res);
+      assert.strictEqual(res.getStatusCode(), 201);
+      assert.ok(ownedSubOrder.trackingNumber);
+      assert.strictEqual(ownedSubOrder.shippingPlatform, "shiprocket");
+      assert.strictEqual(res.getJson().data.shipment.subOrder.toString(), ownedSubOrderId.toString());
+    }
+  });
+
+  test("SR-15: cancelOrder clears stale Order/SubOrder tracking and re-shipment uses -R2 channel_order_id", async () => {
+    process.env.SHIPROCKET_ENABLED = "false";
+    const orderId = new mongoose.Types.ObjectId();
+    const subOrderId = new mongoose.Types.ObjectId();
+
+    const mockOrder = {
+      _id: orderId,
+      orderNumber: "NC-RE-15",
+      user: new mongoose.Types.ObjectId(),
+      orderStatus: "processing",
+      paymentMethod: "razorpay",
+      totalPrice: 1500,
+      trackingNumber: "SR-OLD-AWB",
+      trackingUrl: "https://shiprocket.co/tracking/SR-OLD-AWB",
+      shippingPlatform: "shiprocket",
+      shippingPlatformLabel: "Xpressbees",
+      trackingAssignedAt: new Date(),
+      shippingAddress: {
+        fullName: "Meera",
+        addressLine1: "12 CP",
+        city: "New Delhi",
+        state: "DL",
+        postalCode: "110001",
+        phone: "9811122233",
+      },
+      items: [{ name: "Kurta", quantity: 1, price: 1500 }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    const existingShipment = {
+      _id: new mongoose.Types.ObjectId(),
+      order: orderId,
+      subOrder: subOrderId,
+      direction: "forward",
+      waybillNumber: "SR-OLD-AWB",
+      shiprocketOrderId: 12345,
+      status: "AWB Assigned",
+      save: async function () { return this; },
+    };
+
+    let subOrderCleared = false;
+    SubOrder.findByIdAndUpdate = async (id, update) => {
+      if (String(id) === String(subOrderId) && update?.$set?.trackingNumber === "") {
+        subOrderCleared = true;
+      }
+      return {};
+    };
+    Shipment.findOne = (q) => {
+      if (q?._id?.$ne) return Promise.resolve(null);
+      return {
+        sort: async () => existingShipment,
+        then: (resolve) => resolve(existingShipment),
+      };
+    };
+    Order.findById = async () => mockOrder;
+
+    // Cancel shipment -> clears Order & SubOrder tracking
+    {
+      const { req, res } = createMockReqRes({
+        params: { waybill: "SR-OLD-AWB" },
+        user: { _id: new mongoose.Types.ObjectId(), role: "admin" },
+      });
+      await shippingController.cancelOrder(req, res);
+      assert.strictEqual(res.getStatusCode(), 200);
+      assert.strictEqual(existingShipment.status, "Cancelled");
+      assert.strictEqual(mockOrder.trackingNumber, "");
+      assert.strictEqual(mockOrder.trackingUrl, "");
+      assert.strictEqual(subOrderCleared, true);
+    }
+
+    // Re-ship same order after cancellation -> channelOrderId gets -R2 suffix
+    Order.findById = async () => mockOrder;
+    Shipment.findOne = async () => null;
+    Shipment.countDocuments = async () => 1;
+    let reshippedDoc = null;
+    Shipment.prototype.save = async function () {
+      reshippedDoc = this;
+      return this;
+    };
+
+    {
+      const { req, res } = createMockReqRes({
+        params: { orderId: orderId.toString() },
+        user: { _id: new mongoose.Types.ObjectId(), role: "admin" },
+        body: {},
+      });
+      await shippingController.createOrder(req, res);
+      assert.strictEqual(res.getStatusCode(), 201);
+      assert.strictEqual(reshippedDoc.channelOrderId, "NC-RE-15-R2");
+    }
+  });
+
+  test("SR-16: formatOrderDate outputs explicit Asia/Kolkata IST and trackingWebhook rejects URL query secrets", async () => {
+    const formatted = shiprocketService.formatOrderDate("2026-12-16T20:00:00.000Z"); // 2026-12-17 01:30 IST
+    assert.strictEqual(formatted, "2026-12-17 01:30");
+
+    process.env.SHIPROCKET_WEBHOOK_SECRET = "sr-header-only-secret";
+    const { req, res } = createMockReqRes({
+      headers: {},
+      query: { secret: "sr-header-only-secret" },
+      body: { awb: "SR-SEC-1", current_status: "Delivered", current_status_id: 7 },
+    });
+    await shippingController.trackingWebhook(req, res);
+    assert.strictEqual(res.getStatusCode(), 401);
+  });
+
+  test("SR-17: syncShipmentStatus pulls live Shiprocket status and reconciles COD Delivered order", async () => {
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+
+    const mockOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-SYNC-17",
+      user: new mongoose.Types.ObjectId(),
+      paymentMethod: "cod",
+      paymentStatus: "cod_pending",
+      isPaid: false,
+      orderStatus: "shipped",
+      isDelivered: false,
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    const mockShipment = {
+      _id: new mongoose.Types.ObjectId(),
+      order: mockOrder._id,
+      direction: "forward",
+      waybillNumber: "SR-SYNC-17",
+      courierName: "Blue Dart",
+      status: "Out for Delivery",
+      scans: [],
+      save: async function () { return this; },
+    };
+
+    shiprocketService._fetch = async (url) => {
+      if (url.endsWith("/auth/login")) return jsonResponse(200, { token: "tok" });
+      if (url.includes("/courier/track/awb/SR-SYNC-17")) {
+        return jsonResponse(200, {
+          tracking_data: {
+            shipment_status: 7,
+            shipment_status_label: "Delivered",
+            shipment_track: [{ current_status: "Delivered", current_status_id: 7, courier_name: "Blue Dart" }],
+            shipment_track_activities: [{ date: "2026-12-16 16:00:00", activity: "Delivered to customer", location: "Mumbai", status: "DLV" }],
+          },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    Shipment.findOne = () => ({ sort: async () => mockShipment });
+    Order.findById = async () => mockOrder;
+
+    const { req, res } = createMockReqRes({
+      params: { identifier: "SR-SYNC-17" },
+      user: { _id: new mongoose.Types.ObjectId(), role: "admin" },
+    });
+    await shippingController.syncShipmentStatus(req, res);
+
+    assert.strictEqual(res.getStatusCode(), 200);
+    assert.strictEqual(mockShipment.status, "Delivered");
+    assert.strictEqual(mockOrder.orderStatus, "delivered");
+    assert.strictEqual(mockOrder.isDelivered, true);
+    assert.strictEqual(mockOrder.isPaid, true);
+    assert.strictEqual(mockOrder.paymentStatus, "captured");
+  });
+
+  test("SR-18: Reverse return order ships back to the seller's registered businessAddress instead of global warehouse", async () => {
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+    process.env.SHIPROCKET_AUTO_PICKUP = "true";
+
+    const sellerId = new mongoose.Types.ObjectId();
+    const orderId = new mongoose.Types.ObjectId();
+
+    let capturedReturnPayload = null;
+    shiprocketService._fetch = async (url, init) => {
+      if (url.endsWith("/auth/login")) return jsonResponse(200, { token: "tok" });
+      if (url.endsWith("/orders/create/return")) {
+        capturedReturnPayload = JSON.parse(init.body);
+        return jsonResponse(200, { order_id: 551100, shipment_id: 661100 });
+      }
+      if (url.endsWith("/courier/assign/awb")) {
+        return jsonResponse(200, {
+          awb_assign_status: 1,
+          response: { data: { awb_code: "REV-SELLER-18", courier_company_id: 22, courier_name: "Xpressbees" } },
+        });
+      }
+      if (url.endsWith("/courier/generate/pickup")) {
+        return jsonResponse(200, {
+          pickup_status: 1,
+          response: { pickup_scheduled_date: "2026-12-18" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    User.findById = () => ({
+      select() { return this; },
+      lean: async () => ({
+        _id: sellerId,
+        name: "Jaipur Couture",
+        email: "jaipur@lyzov.com",
+        phone: "9911223344",
+        sellerProfile: {
+          businessName: "Jaipur Couture Pvt Ltd",
+          shiprocketPickupLocation: "JaipurWh",
+          businessAddress: {
+            addressLine1: "45 Johari Bazar",
+            city: "Jaipur",
+            state: "Rajasthan",
+            postalCode: "302003",
+          },
+        },
+      }),
+    });
+
+    const mockOrder = {
+      _id: orderId,
+      orderNumber: "NC-RET-18",
+      user: { _id: new mongoose.Types.ObjectId(), name: "Ritu", email: "ritu@example.com" },
+      orderStatus: "delivered",
+      returnStatus: "Requested",
+      itemsPrice: 1800,
+      totalPrice: 1800,
+      shippingAddress: {
+        fullName: "Ritu Sharma",
+        addressLine1: "88 Sector 18",
+        city: "Noida",
+        state: "UP",
+        postalCode: "201301",
+        phone: "9876509876",
+      },
+      items: [{ name: "Silk Saree", quantity: 1, price: 1800, seller: sellerId }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    Order.findById = () => ({
+      populate() { return this; },
+      then: (resolve) => resolve(mockOrder),
+    });
+
+    const { req, res } = createMockReqRes({
+      params: { orderId: orderId.toString() },
+      user: { _id: sellerId, role: "seller" },
+      body: {},
+    });
+
+    await shippingController.createReturn(req, res);
+    assert.strictEqual(res.getStatusCode(), 201);
+    assert.ok(capturedReturnPayload);
+    assert.strictEqual(capturedReturnPayload.pickup_pincode, "201301");
+    assert.strictEqual(capturedReturnPayload.shipping_pincode, "302003");
+    assert.strictEqual(capturedReturnPayload.shipping_city, "Jaipur");
+    assert.strictEqual(capturedReturnPayload.shipping_customer_name, "Jaipur");
+    assert.strictEqual(capturedReturnPayload.shipping_last_name, "Couture Pvt Ltd");
+    assert.strictEqual(res.getJson().data.shipment.waybillNumber, "REV-SELLER-18");
+    assert.strictEqual(res.getJson().data.shipment.status, "Pickup Scheduled");
   });
 });

@@ -1,5 +1,6 @@
 const express = require("express");
 const { runSettlementMaturityJob } = require("../jobs/settlementCron");
+const { runActiveShipmentsSyncJob } = require("../controllers/shippingController");
 const { sendSuccess } = require("../utils/apiResponse");
 const ApiError = require("../utils/ApiError");
 
@@ -48,6 +49,21 @@ router.all("/process-settlements", verifyCronAuth, async (req, res, next) => {
     return sendSuccess(res, 200, "Settlement maturity job skipped (single-seller mode)", {
       executedAt: new Date(),
       skipped: true,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// @desc    Reconcile active Shiprocket shipments (backup for missed webhooks)
+// @route   POST /api/cron/sync-shipments
+// @route   GET /api/cron/sync-shipments
+router.all("/sync-shipments", verifyCronAuth, async (req, res, next) => {
+  try {
+    const result = await runActiveShipmentsSyncJob();
+    return sendSuccess(res, 200, "Active shipments sync completed", {
+      executedAt: new Date(),
+      ...result,
     });
   } catch (err) {
     next(err);
