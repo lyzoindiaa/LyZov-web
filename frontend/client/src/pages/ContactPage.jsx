@@ -227,7 +227,7 @@ const ContactPage = ({ isDashboard = false }) => {
                     </span>
                     <a
                       href="mailto:lyzovindia@gmail.com"
-                      style={{ fontSize: "0.9375rem", fontWeight: 600, color: "var(--ink)", marginTop: "2px", textDecoration: "none" }}
+                      style={{ display: "block", fontSize: "0.9375rem", fontWeight: 600, color: "var(--ink)", marginTop: "2px", textDecoration: "none" }}
                     >
                       {"lyzovindia" + "@" + "gmail.com"}
                     </a>
