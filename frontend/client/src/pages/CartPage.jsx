@@ -37,12 +37,17 @@ const CartPage = () => {
     if (isAuthenticated) dispatch(fetchCart());
   }, [dispatch, isAuthenticated]);
 
-  const discountAmount =
+  const rawDiscount =
     coupon?.code && coupon.discountType === "percentage"
-      ? (subtotal * coupon.discountValue) / 100
+      ? (subtotal * Math.min(Math.max(Number(coupon.discountValue) || 0, 0), 100)) / 100
       : coupon?.code
-      ? coupon.discountValue
+      ? Math.max(Number(coupon.discountValue) || 0, 0)
       : 0;
+  const cappedDiscount =
+    coupon?.maxDiscountAmount && coupon.maxDiscountAmount > 0
+      ? Math.min(rawDiscount, coupon.maxDiscountAmount)
+      : rawDiscount;
+  const discountAmount = Math.round(Math.min(cappedDiscount, subtotal) * 100) / 100;
 
   const discountedSubtotal = Math.max(subtotal - discountAmount, 0);
   const discountFactor = subtotal > 0 ? discountedSubtotal / subtotal : 1;

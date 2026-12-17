@@ -173,7 +173,7 @@ const removeCartItem = asyncHandler(async (req, res) => {
 const clearCart = asyncHandler(async (req, res) => {
   const cart = await getOrCreateCart(req.user._id);
   cart.items = [];
-  cart.coupon = { code: null, discountType: null, discountValue: 0 };
+  cart.coupon = { code: null, discountType: null, discountValue: 0, maxDiscountAmount: null };
   await cart.save();
 
   return sendSuccess(res, 200, "Cart cleared successfully", cart);
@@ -225,6 +225,7 @@ const applyCoupon = asyncHandler(async (req, res) => {
     code: coupon.code,
     discountType: coupon.discountType,
     discountValue: coupon.discountValue,
+    maxDiscountAmount: coupon.maxDiscountAmount || null,
   };
 
   await cart.save();
@@ -238,7 +239,7 @@ const applyCoupon = asyncHandler(async (req, res) => {
 // @access  Private
 const removeCoupon = asyncHandler(async (req, res) => {
   const cart = await getOrCreateCart(req.user._id);
-  cart.coupon = { code: null, discountType: null, discountValue: 0 };
+  cart.coupon = { code: null, discountType: null, discountValue: 0, maxDiscountAmount: null };
   await cart.save();
   await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
 

@@ -214,7 +214,7 @@ const ProductDetailsPage = () => {
         setRelated(res.data.relatedProducts || []);
         setActiveImage(0);
         setQuantity(1);
-        if (prod.variants?.length > 0) setSelectedVariant(prod.variants[0]);
+        setSelectedVariant(prod.variants?.length > 0 ? prod.variants[0] : null);
         const rv = await reviewService.getProductReviews(prod._id).catch(() => ({ data: [], meta: {} }));
         setReviews(rv.data || []);
         if (rv.meta) setReviewMeta(rv.meta);

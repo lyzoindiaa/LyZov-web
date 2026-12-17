@@ -37,7 +37,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
               revenue: { $sum: "$totalPrice" },
             },
           },
-          { $sort: { _id: 1 } },
+          { $sort: { _id: -1 } },
           { $limit: 14 },
         ]),
         SubOrder.aggregate([
@@ -67,7 +67,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
       totalOrders,
       totalProducts,
       totalUsers: distinctCustomers.length,
-      revenueByDay,
+      revenueByDay: [...revenueByDay].reverse(),
       ordersByStatus,
       recentOrders: formattedRecentOrders,
     });
@@ -87,7 +87,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
         revenue: { $sum: "$totalPrice" },
       },
     },
-    { $sort: { _id: 1 } },
+    { $sort: { _id: -1 } },
     { $limit: 14 },
   ]);
 
@@ -105,7 +105,7 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
     totalOrders: await Order.countDocuments(),
     totalProducts: await Product.countDocuments(),
     totalUsers: await User.countDocuments(),
-    revenueByDay,
+    revenueByDay: [...revenueByDay].reverse(),
     ordersByStatus,
     recentOrders,
   });

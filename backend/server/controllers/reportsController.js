@@ -313,7 +313,11 @@ const CANCELLATION_COLUMNS = [
 
 async function buildCancellationsReport(params) {
   const allOrders = await loadScopedOrders(params);
-  const totalOrdersInPeriod = allOrders.length;
+  // Compute RTO rate against all orders in the period (ignoring orderStatus filter so
+  // filtering by e.g. "cancelled" doesn't artificially inflate rtoRatePercent).
+  const totalOrdersInPeriod = params.orderStatus
+    ? (await loadScopedOrders({ ...params, orderStatus: "" })).length
+    : allOrders.length;
 
   let preShipCancelledCount = 0;
   let preShipCancelledValue = 0;
