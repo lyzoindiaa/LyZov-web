@@ -99,6 +99,7 @@ function App() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { isAuthenticated, user } = useAuth();
+  const authStatus = useSelector((state) => state.auth.status);
   const theme = useSelector((state) => state.ui.theme);
   const [isCompactViewport, setIsCompactViewport] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false
@@ -113,12 +114,12 @@ function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Global Theme Sync across entire app
+  // Global Theme Sync across entire app (light mode by default when logged out)
   useEffect(() => {
-    const isDark = theme === "dark";
+    const isDark = (isAuthenticated || authStatus === "loading") ? theme === "dark" : false;
     document.documentElement.classList.toggle("dark", isDark);
     document.documentElement.style.backgroundColor = isDark ? "#000000" : "#ffffff";
-  }, [theme]);
+  }, [theme, isAuthenticated, authStatus]);
 
   useEffect(() => {
     dispatch(fetchCurrentUser());

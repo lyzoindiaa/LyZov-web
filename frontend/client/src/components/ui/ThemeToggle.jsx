@@ -5,7 +5,10 @@ import { toggleTheme } from "../../features/ui/uiSlice";
 const ThemeToggle = ({ className = "", size = 18, showLabel = false }) => {
   const dispatch = useDispatch();
   const theme = useSelector((state) => state.ui.theme);
+  const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
   const isDark = theme === "dark";
+
+  if (!isAuthenticated) return null;
 
   return (
     <button
