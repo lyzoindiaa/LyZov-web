@@ -9,6 +9,7 @@ const shiprocketService = require("../services/shiprocketService");
 const shippingController = require("../controllers/shippingController");
 const orderController = require("../controllers/orderController");
 const checkoutService = require("../services/checkoutService");
+const cronRoutes = require("../routes/cronRoutes");
 const Shipment = require("../models/Shipment");
 const Order = require("../models/Order");
 const SubOrder = require("../models/SubOrder");
@@ -60,6 +61,7 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
     savedEnv.SHIPROCKET_WEBHOOK_SECRET = process.env.SHIPROCKET_WEBHOOK_SECRET;
     savedEnv.SHIPROCKET_PICKUP_LOCATION = process.env.SHIPROCKET_PICKUP_LOCATION;
     savedEnv.SHIPROCKET_WAREHOUSE_PINCODE = process.env.SHIPROCKET_WAREHOUSE_PINCODE;
+    savedEnv.CRON_SECRET = process.env.CRON_SECRET;
     savedEnv.NODE_ENV = process.env.NODE_ENV;
 
     originals._fetch = shiprocketService._fetch;
@@ -1161,5 +1163,115 @@ describe("Shiprocket Integration & Logistics Test Suite", () => {
     assert.strictEqual(capturedReturnPayload.shipping_last_name, "Couture Pvt Ltd");
     assert.strictEqual(res.getJson().data.shipment.waybillNumber, "REV-SELLER-18");
     assert.strictEqual(res.getJson().data.shipment.status, "Pickup Scheduled");
+  });
+
+  test("SR-19: COD GST taxPrice parity, codAvailable c.cod=0 accuracy, Shiprocket Cancelled webhook AWB cleanup, and CRON_SECRET anti-spoofing", async () => {
+    // 1. COD order with explicit taxPrice -> sub_total + shipping_charges - total_discount === totalPrice
+    const gstCodOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-GST-19",
+      paymentMethod: "cod",
+      isPaid: false,
+      itemsPrice: 1000,
+      discountAmount: 100,
+      taxPrice: 108,
+      shippingPrice: 99,
+      totalPrice: 1107,
+      shippingAddress: {
+        fullName: "Vikram Rao",
+        addressLine1: "10 Residency Rd",
+        city: "Bengaluru",
+        state: "Karnataka",
+        postalCode: "560025",
+        phone: "9887766554",
+      },
+      items: [{ name: "Tailored Waistcoat", price: 1000, quantity: 1 }],
+    };
+    const payload = shiprocketService.buildForwardOrderPayload(gstCodOrder);
+    assert.strictEqual(payload.payment_method, "COD");
+    assert.strictEqual(payload.sub_total, 1108);
+    assert.strictEqual(
+      payload.sub_total + payload.shipping_charges - payload.total_discount,
+      gstCodOrder.totalPrice,
+      "Shiprocket COD collectible total must match order.totalPrice including taxPrice"
+    );
+
+    // 2. Serviceability codAvailable must be false when Shiprocket returns couriers with cod: 0 even if codChecked=true
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+    shiprocketService._fetch = async (url) => {
+      if (url.endsWith("/auth/login")) return jsonResponse(200, { token: "tok" });
+      if (url.includes("/courier/serviceability/")) {
+        return jsonResponse(200, {
+          data: {
+            available_courier_companies: [
+              { courier_company_id: 33, courier_name: "Air Prepaid Express", rate: 68, estimated_delivery_days: "3", cod: 0 },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const pinResult = await shiprocketService.checkPincodeServiceability("795001");
+    assert.strictEqual(pinResult.serviceable, true);
+    assert.strictEqual(pinResult.codAvailable, false, "Prepaid-only courier with cod:0 must not report codAvailable:true");
+
+    // 3. Shiprocket Cancelled webhook clears dead trackingNumber on Order while keeping order open for re-manifest
+    delete process.env.SHIPROCKET_WEBHOOK_SECRET;
+    const activeOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-SR-CANC19",
+      orderStatus: "processing",
+      trackingNumber: "SR-DEAD-AWB19",
+      trackingUrl: "https://shiprocket.co/tracking/SR-DEAD-AWB19",
+      shippingPlatform: "shiprocket",
+      shippingPlatformLabel: "Xpressbees",
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    const cancelledWhShipment = {
+      _id: new mongoose.Types.ObjectId(),
+      order: activeOrder._id,
+      direction: "forward",
+      waybillNumber: "SR-DEAD-AWB19",
+      status: "AWB Assigned",
+      save: async function () { return this; },
+    };
+    Shipment.findOne = (q) => {
+      if (q?._id?.$ne) return Promise.resolve(null);
+      return { sort: async () => cancelledWhShipment };
+    };
+    Order.findById = async () => activeOrder;
+
+    const { req: whReq, res: whRes } = createMockReqRes({
+      body: { awb: "SR-DEAD-AWB19", current_status: "Canceled", current_status_id: 8 },
+    });
+    await shippingController.trackingWebhook(whReq, whRes);
+    assert.strictEqual(whRes.getStatusCode(), 200);
+    assert.strictEqual(cancelledWhShipment.status, "Cancelled");
+    assert.strictEqual(activeOrder.trackingNumber, "", "Dead AWB must be cleared when cancelled in Shiprocket");
+    assert.strictEqual(activeOrder.orderStatus, "processing", "Order stays processing so seller can re-ship");
+
+    // 4. CRON_SECRET anti-spoofing: x-vercel-cron: 1 alone must NOT bypass CRON_SECRET
+    process.env.CRON_SECRET = "super-secret-cron-99";
+    assert.throws(
+      () =>
+        cronRoutes.verifyCronAuth(
+          { headers: { "x-vercel-cron": "1" }, query: {} },
+          {},
+          () => {}
+        ),
+      /Unauthorized cron request/i
+    );
+    let cronPassed = false;
+    cronRoutes.verifyCronAuth(
+      { headers: { authorization: "Bearer super-secret-cron-99" }, query: {} },
+      {},
+      () => {
+        cronPassed = true;
+      }
+    );
+    assert.strictEqual(cronPassed, true);
   });
 });

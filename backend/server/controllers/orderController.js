@@ -955,7 +955,7 @@ const processExchange = asyncHandler(async (req, res) => {
     user: order.user,
     items: replacementItems,
     shippingAddress: order.shippingAddress,
-    paymentMethod: order.paymentMethod,
+    paymentMethod: "razorpay",
     paymentStatus: "captured",
     totalPrice: 0,
     itemsPrice: 0,
@@ -1377,6 +1377,10 @@ const previewShipmentEmail = asyncHandler(async (req, res) => {
 });
 
 const applyShipmentFieldsToOrder = (order, body) => {
+  if (["cancelled", "refunded"].includes(order.orderStatus)) {
+    throw ApiError.badRequest(`Cannot assign shipment tracking to a ${order.orderStatus} order`);
+  }
+
   const trackingNumber = String(body.trackingNumber || "").trim();
   if (!trackingNumber) {
     throw ApiError.badRequest("Tracking / AWB number is required");

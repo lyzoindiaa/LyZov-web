@@ -126,7 +126,7 @@ const OrdersPage = () => {
               <p style={{ fontSize: "0.75rem", color: "var(--ink-muted)", marginTop: "0.15rem" }}>
                 Placed on {formatDateTime(order.createdAt)} · {order.items?.length || 1} item(s)
               </p>
-              {order.trackingNumber && (
+              {order.trackingNumber && !["cancelled", "refunded"].includes(order.orderStatus) && (
                 <div style={{ marginTop: "0.35rem", display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "0.6875rem", fontWeight: 700, fontFamily: "var(--font-mono, monospace)", color: "var(--accent)", backgroundColor: "var(--accent-bg)", padding: "0.15rem 0.5rem", borderRadius: "0.375rem" }}>
                   <Truck size={11} /> AWB: {order.trackingNumber}
                 </div>

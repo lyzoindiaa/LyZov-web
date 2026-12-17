@@ -25,6 +25,19 @@ const createRazorpayOrder = asyncHandler(async (req, res) => {
   const shippingAddress = pickShippingAddress(req.body.shippingAddress);
   assertShippingAddress(shippingAddress);
 
+  if (shiprocketService.isEnabled()) {
+    const pinCheck = await shiprocketService.checkServiceability({
+      pickupPostcode: shiprocketService.defaultWarehousePincode,
+      deliveryPostcode: shippingAddress.postalCode,
+      cod: 0,
+    });
+    if (!pinCheck.serviceable) {
+      throw ApiError.badRequest(
+        `Delivery is currently not serviceable to pincode ${shippingAddress.postalCode}`
+      );
+    }
+  }
+
   const session = await createRazorpaySession({
     user: req.user,
     shippingAddress,

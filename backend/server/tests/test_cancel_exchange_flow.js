@@ -1105,4 +1105,99 @@ describe("Cancel & Exchange Flow Comprehensive Test Suite", () => {
     assert.strictEqual(mockOrder.payment.refunds[0].refundId, "rfnd_wh_9900");
     assert.strictEqual(mockOrder.payment.refunds[0].status, "processed");
   });
+
+  // -------------------------------------------------------------
+  // EXC-02 & PAY-02: COD Exchange replacement ships as Prepaid (never double-charges COD), Razorpay pincode gate, and cancelled manual shipment lock
+  // -------------------------------------------------------------
+  test("EXC-02 & PAY-02: COD exchange replacement auto-ships as Prepaid, Razorpay blocks unserviceable pincodes, and cancelled orders reject manual AWB", async () => {
+    // 1. Exchange on an originally COD order must auto-ship replacement as Prepaid (zero cash collection)
+    const originalCodOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-COD-ORIG-EXC02",
+      user: userId,
+      orderStatus: "delivered",
+      returnStatus: "Returned",
+      isExchange: true,
+      paymentMethod: "cod",
+      isPaid: true,
+      totalPrice: 2499,
+      shippingAddress: {
+        fullName: "Siddharth Jain",
+        addressLine1: "77 Park Street",
+        city: "Kolkata",
+        state: "West Bengal",
+        postalCode: "700016",
+        phone: "9830011223",
+        country: "India",
+      },
+      items: [{ product: productId, name: "Linen Jacket - M", price: 2499, quantity: 1, size: "M" }],
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+
+    Order.findById = async () => originalCodOrder;
+    let replacementShipment = null;
+    Shipment.prototype.save = async function () {
+      replacementShipment = this;
+      return this;
+    };
+
+    const { req: excReq, res: excRes, next: excNext } = createMockReqRes({
+      user: adminUser,
+      params: { id: originalCodOrder._id.toString() },
+      body: {
+        items: [{ product: productId, name: "Linen Jacket - L", price: 0, quantity: 1, size: "L" }],
+      },
+    });
+    await orderController.processExchange(excReq, excRes, excNext);
+    assert.strictEqual(excRes.getStatusCode(), 200);
+    assert.ok(replacementShipment, "Replacement shipment must be created");
+    assert.strictEqual(
+      replacementShipment.paymentMode,
+      "Prepaid",
+      "COD exchange replacement must NEVER be booked as COD in Shiprocket"
+    );
+
+    // 2. createRazorpayOrder rejects unserviceable pincode before taking customer payment
+    process.env.SHIPROCKET_ENABLED = "true";
+    process.env.SHIPROCKET_EMAIL = "api@lyzov.com";
+    process.env.SHIPROCKET_PASSWORD = "secret";
+    const origCheckServiceability = shiprocketService.checkServiceability;
+    shiprocketService.checkServiceability = async () => ({
+      serviceable: false,
+      couriers: [],
+      codAvailable: false,
+    });
+    try {
+      const { req: rzpReq, res: rzpRes, next: rzpNext } = createMockReqRes({
+        user: customerUser,
+        body: { shippingAddress: originalCodOrder.shippingAddress },
+      });
+      await assert.rejects(
+        () => paymentController.createRazorpayOrder(rzpReq, rzpRes, rzpNext),
+        /not serviceable/i
+      );
+    } finally {
+      shiprocketService.checkServiceability = origCheckServiceability;
+    }
+
+    // 3. saveOrderShipment rejects assigning manual tracking to a cancelled/refunded order
+    const refundedOrder = {
+      _id: new mongoose.Types.ObjectId(),
+      orderNumber: "NC-REFUNDED-LOCK",
+      orderStatus: "refunded",
+      statusHistory: [],
+      save: async function () { return this; },
+    };
+    Order.findById = async () => refundedOrder;
+    const { req: shipReq, res: shipRes, next: shipNext } = createMockReqRes({
+      user: adminUser,
+      params: { id: refundedOrder._id.toString() },
+      body: { trackingNumber: "MANUAL-123", shippingPlatform: "other" },
+    });
+    await assert.rejects(
+      () => orderController.saveOrderShipment(shipReq, shipRes, shipNext),
+      /Cannot assign shipment tracking/i
+    );
+  });
 });

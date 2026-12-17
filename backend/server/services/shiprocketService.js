@@ -399,8 +399,11 @@ class ShiprocketService {
     const addr = order?.shippingAddress || {};
     const { firstName, lastName } = this.splitCustomerName(addr.fullName || order?.user?.name || "Customer");
     const metrics = this.extractPackageMetrics(order, options);
+    const isAlreadyPaidOrZero =
+      Boolean(order?.isPaid) || (order?.totalPrice !== undefined && Number(order.totalPrice) <= 0);
     const paymentMode =
-      options.paymentMode || (order?.paymentMethod === "cod" ? "COD" : "Prepaid");
+      options.paymentMode ||
+      (order?.paymentMethod === "cod" && !isAlreadyPaidOrZero ? "COD" : "Prepaid");
     const normalizedPayment = String(paymentMode).toLowerCase() === "cod" ? "COD" : "Prepaid";
 
     const orderItems = this._buildOrderItems(order);
@@ -408,7 +411,9 @@ class ShiprocketService {
       (sum, it) => sum + (Number(it.selling_price) || 0) * (Number(it.units) || 1),
       0
     );
-    const subTotal = Number(order?.itemsPrice) > 0 ? Number(order.itemsPrice) : fallbackSubTotal;
+    const taxAmount = Math.max(0, Number(order?.taxPrice) || 0);
+    const baseSubTotal = Number(order?.itemsPrice) > 0 ? Number(order.itemsPrice) : fallbackSubTotal;
+    const subTotal = Math.round((baseSubTotal + taxAmount) * 100) / 100;
 
     return {
       order_id: String(options.channelOrderId || order?.subOrderNumber || order?.orderNumber || order?._id),
@@ -509,7 +514,8 @@ class ShiprocketService {
         courierName: c.courier_name,
         rate: Number(c.rate ?? c.freight_charge ?? 0),
         codCharges: Number(c.cod_charges ?? 0),
-        codAvailable: Boolean(Number(c.cod) === 1 || codChecked),
+        codAvailable:
+          c.cod !== undefined && c.cod !== null ? Number(c.cod) === 1 : Boolean(codChecked),
         estimatedDays: String(c.estimated_delivery_days || ""),
         etd: c.etd || "",
         isSurface: Number(c.is_surface) === 1,
@@ -577,7 +583,7 @@ class ShiprocketService {
       declaredValue: options.declaredValue || 500,
     });
 
-    if (codResult.serviceable) {
+    if (codResult.serviceable && codResult.codAvailable) {
       return { ...codResult, codAvailable: true };
     }
 

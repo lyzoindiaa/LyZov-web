@@ -1071,7 +1071,7 @@ const AdminOrderDetailsPage = () => {
                 <h2 className="text-lg font-semibold flex items-center gap-2">
                   <Truck size={18} className="text-[var(--accent)]" /> Shipment &amp; Dispatch
                 </h2>
-                {order.trackingNumber && (
+                {order.trackingNumber && !["cancelled", "refunded"].includes(order.orderStatus) && (
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                     AWB Assigned
                   </span>
@@ -1088,6 +1088,16 @@ const AdminOrderDetailsPage = () => {
 
                 return (
                   <div className="flex flex-col gap-4">
+                    {["cancelled", "refunded"].includes(order.orderStatus) && !forwardShipment ? (
+                      <div className="rounded-xl border border-hairline bg-[var(--bg-subtle)] p-3.5 text-xs text-stone dark:border-hairline-dark flex items-center gap-2">
+                        <Lock size={14} className="shrink-0" />
+                        <span>
+                          Forward dispatch is locked because this order has been{" "}
+                          <strong className="text-[var(--ink)]">{order.orderStatus}</strong>.
+                        </span>
+                      </div>
+                    ) : (
+                      <>
                     {/* Mode Switcher Tabs */}
                     <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1 border border-border">
                       <button
@@ -1605,6 +1615,8 @@ const AdminOrderDetailsPage = () => {
                   </div>
                 </div>
               )}
+                      </>
+                    )}
 
                     {reverseShipment && (
                       <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/30 flex flex-col gap-2">

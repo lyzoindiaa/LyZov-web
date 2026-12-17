@@ -454,7 +454,12 @@ async function fulfillOrderTarget({
     sellerProfile.pickupLocation ||
     shiprocketService.defaultPickupLocation;
 
-  const paymentMode = targetDoc.paymentMethod === "cod" ? "COD" : "Prepaid";
+  const isAlreadyPaidOrZero =
+    Boolean(targetDoc.isPaid) ||
+    Boolean(order.isPaid) ||
+    (targetDoc.totalPrice !== undefined && Number(targetDoc.totalPrice) <= 0);
+  const paymentMode =
+    targetDoc.paymentMethod === "cod" && !isAlreadyPaidOrZero ? "COD" : "Prepaid";
 
   const payloadOrderSource = subOrder
     ? {
@@ -1746,6 +1751,61 @@ async function applyShipmentStatusTransition(
           order.statusHistory.push({
             status: order.orderStatus,
             note: `NDR reported by ${activeCourier} (AWB: ${activeWaybill}): ${ndrReason}`,
+          });
+          await order.save();
+        } else if (
+          mappedStatus === "Cancelled" &&
+          !["cancelled", "refunded", "delivered"].includes(order.orderStatus)
+        ) {
+          const otherActive = await Promise.resolve(
+            Shipment.findOne({
+              order: order._id,
+              _id: { $ne: shipment._id },
+              direction: { $ne: "reverse" },
+              status: { $nin: NON_ACTIVE_SHIPMENT_STATUSES },
+            })
+          ).catch(() => null);
+
+          if (shipment.subOrder) {
+            await Promise.resolve(
+              SubOrder.findByIdAndUpdate(shipment.subOrder, {
+                $set: {
+                  trackingNumber: "",
+                  trackingUrl: "",
+                  shippingPlatform: "",
+                  shippingPlatformLabel: "",
+                  trackingAssignedAt: null,
+                },
+              })
+            ).catch(() => {});
+          } else if (activeWaybill) {
+            await Promise.resolve(
+              SubOrder.updateMany(
+                { parentOrder: order._id, trackingNumber: activeWaybill },
+                {
+                  $set: {
+                    trackingNumber: "",
+                    trackingUrl: "",
+                    shippingPlatform: "",
+                    shippingPlatformLabel: "",
+                    trackingAssignedAt: null,
+                  },
+                }
+              )
+            ).catch(() => {});
+          }
+
+          if (!otherActive) {
+            order.trackingNumber = "";
+            order.trackingUrl = "";
+            order.shippingPlatform = "";
+            order.shippingPlatformLabel = "";
+            order.trackingAssignedAt = null;
+          }
+
+          order.statusHistory.push({
+            status: order.orderStatus,
+            note: `Shiprocket shipment cancelled (AWB: ${activeWaybill}). Ready to re-manifest or cancel order.`,
           });
           await order.save();
         } else if (

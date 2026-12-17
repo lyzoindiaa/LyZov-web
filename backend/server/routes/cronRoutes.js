@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const express = require("express");
 const { runSettlementMaturityJob } = require("../jobs/settlementCron");
 const { runActiveShipmentsSyncJob } = require("../controllers/shippingController");
@@ -6,33 +7,34 @@ const ApiError = require("../utils/ApiError");
 
 const router = express.Router();
 
+const safeSecretMatch = (expected, incoming) => {
+  if (!expected || !incoming) return false;
+  const expectedHash = crypto.createHash("sha256").update(String(expected), "utf8").digest();
+  const incomingHash = crypto.createHash("sha256").update(String(incoming), "utf8").digest();
+  return crypto.timingSafeEqual(expectedHash, incomingHash);
+};
+
 /**
  * Middleware verifying cron invocation authorization.
- * Accepts:
- *  - Authorization: Bearer <CRON_SECRET>
- *  - x-cron-key header
- *  - ?key= query parameter
- *  - Vercel's internal cron header: x-vercel-cron (when deployed on Vercel)
+ * When CRON_SECRET is configured, requires Authorization: Bearer <CRON_SECRET> or x-cron-key header
+ * (Vercel Cron automatically sends Authorization: Bearer <CRON_SECRET> when CRON_SECRET is set).
+ * Never trusts spoofable x-vercel-cron headers or URL query secrets when CRON_SECRET is set.
  */
 const verifyCronAuth = (req, res, next) => {
   const cronSecret = process.env.CRON_SECRET;
-  const isVercelCron = req.headers["x-vercel-cron"] === "1";
-
-  if (isVercelCron) {
-    return next();
-  }
 
   if (cronSecret) {
     const authHeader = req.headers.authorization;
-    const bearer = authHeader?.startsWith("Bearer ") ? authHeader.split(" ")[1] : null;
-    const customHeader = req.headers["x-cron-key"];
-    const queryKey = req.query.key;
+    const bearer = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const customHeader = req.headers["x-cron-key"] || "";
 
-    if (bearer !== cronSecret && customHeader !== cronSecret && queryKey !== cronSecret) {
-      throw ApiError.unauthorized("Unauthorized cron request: invalid secret");
+    if (!safeSecretMatch(cronSecret, bearer) && !safeSecretMatch(cronSecret, customHeader)) {
+      throw ApiError.unauthorized("Unauthorized cron request: invalid or missing secret");
     }
-  } else if (process.env.NODE_ENV === "production") {
-    // In production without secret, reject unauthorized access unless local test
+    return next();
+  }
+
+  if (process.env.NODE_ENV === "production") {
     throw ApiError.unauthorized("CRON_SECRET is not configured on the server");
   }
 
@@ -70,4 +72,5 @@ router.all("/sync-shipments", verifyCronAuth, async (req, res, next) => {
   }
 });
 
+router.verifyCronAuth = verifyCronAuth;
 module.exports = router;
