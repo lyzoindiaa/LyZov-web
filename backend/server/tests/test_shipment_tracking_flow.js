@@ -88,3 +88,63 @@ test("Shipment Tracking Flow — emailService dispatch", async () => {
     emailService.dispatch = originalDispatch;
   }
 });
+
+test("EmailService — standalone HTTP API (Resend) works without SMTP and SMTP dispatch clears timeout cleanly", async () => {
+  const EmailLog = require("../models/EmailLog");
+  const origEmailLogCreate = EmailLog.create;
+  const origTransporter = emailService.transporter;
+  const origSendViaHttpApi = emailService.sendViaHttpApi;
+  const origResendKey = process.env.RESEND_API_KEY;
+
+  EmailLog.create = async (doc) => doc;
+
+  try {
+    // 1. Standalone RESEND_API_KEY without SMTP transporter must dispatch via HTTP API, NOT simulation mode
+    emailService.transporter = null;
+    process.env.RESEND_API_KEY = "re_test_key_123";
+    assert.strictEqual(emailService.isConfigured(), true);
+
+    emailService.sendViaHttpApi = async () => ({
+      success: true,
+      messageId: "re_msg_999",
+      provider: "resend",
+    });
+
+    const httpRes = await emailService.dispatch({
+      to: "buyer@example.com",
+      recipientName: "Buyer",
+      template: "order_confirmation",
+      subject: "Test Resend",
+      text: "Hello",
+      html: "<p>Hello</p>",
+    });
+    assert.strictEqual(httpRes.success, true);
+    assert.strictEqual(httpRes.provider, "resend");
+    assert.strictEqual(httpRes.simulated, undefined);
+
+    // 2. SMTP transport dispatches and clears its 30s timeout without hanging Node
+    delete process.env.RESEND_API_KEY;
+    emailService.sendViaHttpApi = async () => null;
+    emailService.transporter = {
+      sendMail: async () => ({ messageId: "smtp_msg_888" }),
+    };
+
+    const smtpRes = await emailService.dispatch({
+      to: "buyer@example.com",
+      recipientName: "Buyer",
+      template: "order_cancelled",
+      subject: "Test SMTP",
+      text: "Cancelled",
+      html: "<p>Cancelled</p>",
+    });
+    assert.strictEqual(smtpRes.success, true);
+    assert.strictEqual(smtpRes.provider, "smtp");
+    assert.strictEqual(smtpRes.messageId, "smtp_msg_888");
+  } finally {
+    EmailLog.create = origEmailLogCreate;
+    emailService.transporter = origTransporter;
+    emailService.sendViaHttpApi = origSendViaHttpApi;
+    if (origResendKey === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = origResendKey;
+  }
+});
