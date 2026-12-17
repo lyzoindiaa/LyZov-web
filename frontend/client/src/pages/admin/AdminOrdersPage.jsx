@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useLocation } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Package, AlertTriangle, Truck } from "lucide-react";
 import { orderService } from "../../services/cartService";
@@ -31,6 +31,8 @@ function getAvailableStatuses(currentStatus) {
 
 const AdminOrdersPage = () => {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const ordersBasePath = pathname.startsWith("/admin") ? "/admin/orders" : "/seller/orders";
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
@@ -267,7 +269,7 @@ const AdminOrdersPage = () => {
                       <td className="px-4 sm:px-5 py-4 font-medium whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => navigate(`/seller/orders/${order._id}`)}
+                          onClick={() => navigate(`${ordersBasePath}/${order._id}`)}
                           className="flex items-center gap-3 text-left hover:text-[var(--accent)] hover:underline whitespace-nowrap"
                         >
                           <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--accent-bg)] text-[var(--accent)]">
@@ -333,7 +335,7 @@ const AdminOrdersPage = () => {
 
                           {!order.trackingNumber && !isLockedTerminal && (
                             <Link
-                              to={`/seller/orders/${order._id}`}
+                              to={`${ordersBasePath}/${order._id}`}
                               className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-bg,rgba(197,160,89,0.12))] text-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold hover:opacity-80 transition-opacity"
                             >
                               <Truck size={11} /> + Ship Order

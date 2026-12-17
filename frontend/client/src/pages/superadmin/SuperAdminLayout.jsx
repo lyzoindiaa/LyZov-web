@@ -21,6 +21,7 @@ import {
   Award,
   Layers,
   Ticket,
+  FileSpreadsheet,
 } from "lucide-react";
 import { logoutUser } from "../../features/auth/authSlice";
 import ThemeToggle from "../../components/ui/ThemeToggle";
@@ -31,6 +32,8 @@ import SEO from "../../components/common/SEO";
 
 const navItems = [
   { label: "Dashboard Overview", to: "/admin", icon: BarChart3, end: true },
+  { label: "Reports & Exports", to: "/admin/reports", icon: FileSpreadsheet },
+  { label: "Orders Management", to: "/admin/orders", icon: ShoppingBag },
   // [SINGLE-SELLER MODE] { label: "Sellers Directory", to: "/admin/sellers", icon: Store },
   // [SINGLE-SELLER MODE] { label: "Product Moderation", to: "/admin/moderation", icon: ShieldCheck },
   { label: "Coupons & Discounts", to: "/admin/coupons", icon: Ticket },

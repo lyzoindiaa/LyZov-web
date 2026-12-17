@@ -277,7 +277,7 @@ const getOrderById = asyncHandler(async (req, res) => {
   }
 
   const order = await Order.findById(req.params.id)
-    .populate("user", "name email")
+    .populate("user", "name email phone")
     .populate("items.product", PRODUCT_SHIPPING_FIELDS)
     .populate("subOrders");
 
@@ -1252,7 +1252,7 @@ const getAllOrders = asyncHandler(async (req, res) => {
   if (req.query.status) filter.orderStatus = req.query.status;
 
   const orders = await Order.find(filter)
-    .populate("user", "name email")
+    .populate("user", "name email phone")
     .populate("subOrders")
     .sort("-createdAt")
     .skip((page - 1) * limit)

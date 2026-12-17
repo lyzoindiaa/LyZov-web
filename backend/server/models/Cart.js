@@ -40,6 +40,7 @@ const cartSchema = new mongoose.Schema(
       code: { type: String, default: null },
       discountType: { type: String, enum: ["percentage", "flat", null], default: null },
       discountValue: { type: Number, default: 0 },
+      maxDiscountAmount: { type: Number, default: null },
     },
   },
   { timestamps: true }

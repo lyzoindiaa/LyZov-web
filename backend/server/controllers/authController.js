@@ -220,7 +220,7 @@ const register = asyncHandler(async (req, res) => {
   const verificationToken = user.generateEmailVerificationToken();
   await user.save({ validateBeforeSave: false });
 
-  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const clientUrl = getFrontendUrl();
   const verifyUrl = `${clientUrl}/verify-email/${verificationToken}`;
 
   await emailService.sendWelcomeVerification({ user, verifyUrl });
@@ -391,7 +391,7 @@ const resendVerification = asyncHandler(async (req, res) => {
   const verificationToken = user.generateEmailVerificationToken();
   await user.save({ validateBeforeSave: false });
 
-  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const clientUrl = getFrontendUrl();
   const verifyUrl = `${clientUrl}/verify-email/${verificationToken}`;
 
   await emailService.sendWelcomeVerification({ user, verifyUrl });
@@ -413,7 +413,7 @@ const forgotPassword = asyncHandler(async (req, res) => {
   const resetToken = user.generatePasswordResetToken();
   await user.save({ validateBeforeSave: false });
 
-  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const clientUrl = getFrontendUrl();
   const resetUrl = `${clientUrl}/reset-password/${resetToken}`;
 
   try {
@@ -505,7 +505,7 @@ const registerSeller = asyncHandler(async (req, res) => {
   const verificationToken = user.generateEmailVerificationToken();
   await user.save({ validateBeforeSave: false });
 
-  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const clientUrl = getFrontendUrl();
   const verifyUrl = `${clientUrl}/verify-email/${verificationToken}`;
   await emailService.sendWelcomeVerification({ user, verifyUrl });
 

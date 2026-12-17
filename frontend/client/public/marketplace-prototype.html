@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LyZov — Clean Marketplace Landing Page Prototypes</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; -webkit-font-smoothing: antialiased; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes fadeSlide { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-stage { animation: fadeSlide 0.2s ease-out; }
+    .line-clamp-1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+    .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  </style>
+</head>
+<body>
+
+  <!-- TOP PROTOTYPE SWITCHER BAR -->
+  <header class="sticky top-0 z-50 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-2.5">
+    <div class="max-w-[1480px] mx-auto flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <img src="./lyzov-logo-dark.webp" alt="LyZov" class="h-6 w-auto object-contain" onerror="this.style.display='none'" />
+          <span class="font-extrabold text-sm text-white">LyZov Prototype Lab</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">New Cleaner Styles Added</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800">
+            <button onclick="setViewport('desktop')" id="vpDesktop" class="px-2.5 py-1 rounded text-xs font-semibold">🖥️ Desktop</button>
+            <button onclick="setViewport('mobile')" id="vpMobile" class="px-2.5 py-1 rounded text-xs font-semibold">📱 Mobile</button>
+          </div>
+          <button onclick="toggleHybridDark()" id="hybridThemeBtn" class="px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-xs font-semibold text-white">
+            🌙 Dark Store
+          </button>
+        </div>
+      </div>
+
+      <!-- All Tabs Preserved + 3 New Cleaner Combinations Up Front -->
+      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar bg-slate-950 p-1 rounded-xl border border-slate-800">
+        <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 px-2 shrink-0">Cleaner:</span>
+        <button onclick="setStyle('clean1')" data-style="clean1" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🌿 v4 Minimal Editorial</button>
+        <button onclick="setStyle('clean2')" data-style="clean2" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🏛️ v5 Clean Bento</button>
+        <button onclick="setStyle('clean3')" data-style="clean3" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">☁️ v6 Airy Quick-Shop</button>
+        <span class="text-slate-700 px-1 select-none">|</span>
+        <span class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-1 shrink-0">Earlier:</span>
+        <button onclick="setStyle('hybrid')" data-style="hybrid" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">✨ Hybrid v1</button>
+        <button onclick="setStyle('hybrid2')" data-style="hybrid2" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">💎 Hybrid v2</button>
+        <button onclick="setStyle('hybrid3')" data-style="hybrid3" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🚀 Hybrid v3</button>
+        <span class="text-slate-700 px-1 select-none">|</span>
+        <button onclick="setStyle('flipkart')" data-style="flipkart" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🟦 Flipkart</button>
+        <button onclick="setStyle('amazon')" data-style="amazon" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🟧 Amazon.in</button>
+        <button onclick="setStyle('meesho')" data-style="meesho" class="style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all">🟪 Meesho</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="toastBox" class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700"></div>
+
+  <main class="p-3 sm:p-5">
+    <div id="viewportFrame" class="mx-auto transition-all duration-300 max-w-7xl rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-white">
+      <div id="stageMount" class="animate-stage"></div>
+    </div>
+  </main>
+
+  <script>
+    const CATEGORIES = [
+      { id: 'all', name: 'All Products', short: 'All', badge: 'HOT', bg: '#FEF3C7', ring: 'from-amber-400 to-orange-500', icon: '✨' },
+      { id: 'idols', name: 'God Idols', short: 'Idols', badge: '65% OFF', bg: '#FFEDD5', ring: 'from-orange-400 to-amber-600', icon: '🛕' },
+      { id: 'fitness', name: 'Fitness & Gym', short: 'Fitness', badge: '₹149+', bg: '#D1FAE5', ring: 'from-emerald-400 to-teal-600', icon: '🏋️' },
+      { id: 'diyas', name: 'LED & Diyas', short: 'Diyas', badge: 'PACKS', bg: '#FFE4E6', ring: 'from-rose-400 to-orange-500', icon: '🪔' },
+      { id: 'car', name: 'Car Decor', short: 'Car', badge: 'NEW', bg: '#DBEAFE', ring: 'from-blue-400 to-indigo-600', icon: '🚗' },
+      { id: 'decor', name: 'Showpieces', short: 'Decor', badge: 'TOP', bg: '#EDE9FE', ring: 'from-violet-400 to-purple-600', icon: '🏺' },
+      { id: 'electronics', name: 'Electronics', short: 'Gadgets', badge: 'DEAL', bg: '#CFFAFE', ring: 'from-cyan-400 to-sky-600', icon: '⚡' },
+      { id: 'under199', name: 'Under ₹199', short: '≤₹199', badge: 'SAVER', bg: '#FCE7F3', ring: 'from-pink-500 to-rose-600', icon: '🏷️' }
+    ];
+
+    const REAL_BANNERS = [
+      {
+        img: './hero-banner-couple.webp',
+        eyebrow: 'Curated Everyday Store',
+        badge: 'MAHA BACHAT SALE • LIVE NOW',
+        title: 'Thoughtfully Curated Essentials at Direct Pricing',
+        sub: 'Spiritual idols, home fitness & daily essentials — quality checked with 7-day replacement.'
+      },
+      {
+        img: './hero-banner-appliances.webp',
+        eyebrow: 'Home & Kitchen',
+        badge: 'HOME & KITCHEN SUPER SAVERS',
+        title: 'Modern Home & Smart Appliances Made Affordable',
+        sub: 'Cash on Delivery & instant UPI savings across 19,000+ Indian pincodes.'
+      },
+      {
+        img: './hero-banner-lifestyle.webp',
+        eyebrow: 'Festive & Gifting',
+        badge: 'FESTIVE PUJA & GIFTING STORE',
+        title: 'Handcrafted Idols, Sensor Diyas & Decor Accents',
+        sub: 'Protective multi-layer packaging • Dispatched within 24–48 hours.'
+      }
+    ];
+
+    function makeProductSvg(type, accent, bg1, bg2) {
+      const shapes = {
+        ganesha: `<circle cx="90" cy="82" r="42" fill="${accent}" opacity="0.12"/><path d="M90 36 L105 58 L75 58 Z" fill="${accent}"/><circle cx="90" cy="76" r="21" fill="#D97706"/><path d="M84 78 Q90 97 103 93" stroke="#FEF3C7" stroke-width="4.5" fill="none" stroke-linecap="round"/><rect x="62" y="102" width="56" height="12" rx="5" fill="#92400E"/>`,
+        gripper: `<path d="M64 48 L84 92 M116 48 L96 92" stroke="#334155" stroke-width="11" stroke-linecap="round"/><circle cx="90" cy="45" r="15" fill="none" stroke="${accent}" stroke-width="7"/><path d="M60 90 L48 128" stroke="${accent}" stroke-width="14" stroke-linecap="round"/><path d="M120 90 L132 128" stroke="${accent}" stroke-width="14" stroke-linecap="round"/>`,
+        diya: `<circle cx="90" cy="62" r="25" fill="#FDE047" opacity="0.3"/><path d="M90 43 C97 56 97 67 90 73 C83 67 83 56 90 43 Z" fill="#F59E0B"/><path d="M50 82 Q90 122 130 82 Z" fill="#B45309"/><ellipse cx="90" cy="82" rx="40" ry="9" fill="#D97706"/>`,
+        car: `<ellipse cx="90" cy="114" rx="42" ry="10" fill="#1E293B"/><rect x="70" y="101" width="40" height="13" rx="4" fill="#334155"/><circle cx="90" cy="72" r="26" fill="none" stroke="${accent}" stroke-width="5.5"/><circle cx="90" cy="72" r="15" fill="none" stroke="#F59E0B" stroke-width="3.5"/><circle cx="90" cy="72" r="5" fill="${accent}"/>`,
+        buddha: `<circle cx="90" cy="55" r="13" fill="#334155"/><circle cx="90" cy="39" r="4.5" fill="${accent}"/><path d="M64 111 C64 77 116 77 116 111 Z" fill="#1E293B"/><path d="M70 92 L110 111 L70 111 Z" fill="${accent}" opacity="0.85"/><ellipse cx="90" cy="114" rx="36" ry="8" fill="#0F172A"/>`,
+        bands: `<ellipse cx="90" cy="84" rx="42" ry="26" fill="none" stroke="#10B981" stroke-width="6.5"/><ellipse cx="90" cy="84" rx="32" ry="18" fill="none" stroke="#F59E0B" stroke-width="5.5"/><ellipse cx="90" cy="84" rx="22" ry="11" fill="none" stroke="#EF4444" stroke-width="4.5"/>`,
+        scale: `<rect x="48" y="42" width="84" height="88" rx="14" fill="#E2E8F0" stroke="#94A3B8" stroke-width="2.5"/><circle cx="90" cy="75" r="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/><rect x="68" y="107" width="44" height="12" rx="4" fill="#0F172A"/>`,
+        shiva: `<circle cx="90" cy="68" r="32" fill="${accent}" opacity="0.12"/><path d="M66 107 C68 69 112 69 114 107 Z" fill="#1E293B"/><circle cx="90" cy="56" r="12" fill="#1E293B"/><path d="M90 107 Q78 117 96 123 Q110 127 84 133" stroke="#94A3B8" stroke-width="2.5" fill="none" stroke-linecap="round"/>`
+      };
+      return `<svg viewBox="0 0 180 160" class="w-full h-full" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="bg_${type}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs><rect width="180" height="160" fill="url(#bg_${type})"/>${shapes[type]}</svg>`;
+    }
+
+    const PRODUCTS = [
+      { id: 1, title: "Antique Brass Lord Ganesha Idol (5 Inch)", fullTitle: "Handcrafted Antique Brass Lord Ganesha Idol for Puja & Car Dashboard (5 Inch)", brand: "LyZov Divine", category: "idols", price: 349, upiPrice: 319, mrp: 999, discount: 65, rating: 4.8, reviews: "1.4k", tag: "Bestseller", claimed: 78, stockLeft: 9, svg: makeProductSvg("ganesha", "#D97706", "#FAF8F5", "#F3EFE6") },
+      { id: 2, title: "Adjustable Hand Gripper (10–60kg Counter)", fullTitle: "Heavy-Duty Adjustable Hand Gripper (10kg–60kg) with Smart Counter", brand: "LyZov Fit", category: "fitness", price: 179, upiPrice: 159, mrp: 499, discount: 64, rating: 4.6, reviews: "2.8k", tag: "Popular", claimed: 86, stockLeft: 5, svg: makeProductSvg("gripper", "#059669", "#F6FAF8", "#EBF5F0") },
+      { id: 3, title: "Water Sensor LED Diyas — Pack of 12", fullTitle: "Water Sensor Flameless LED Diyas — Pack of 12 Warm Gold Festival Lights", brand: "LyZov Glow", category: "diyas", price: 199, upiPrice: 179, mrp: 599, discount: 67, rating: 4.7, reviews: "3.1k", tag: "Festive", claimed: 91, stockLeft: 6, svg: makeProductSvg("diya", "#EA580C", "#FBF8F5", "#F5EDE4") },
+      { id: 4, title: "Solar Double-Ring Car Aroma Diffuser", fullTitle: "Solar Powered Double-Ring Rotating Car Dashboard Perfume & Decor", brand: "LyZov Auto", category: "car", price: 249, upiPrice: 224, mrp: 699, discount: 64, rating: 4.5, reviews: "940", tag: "Trending", claimed: 64, stockLeft: 14, svg: makeProductSvg("car", "#2563EB", "#F6F8FB", "#EBF0F7") },
+      { id: 5, title: "Matte Obsidian & Gold Meditating Buddha", fullTitle: "Matte Obsidian & Gold Meditating Gautama Buddha Showpiece Figurine", brand: "LyZov Studio", category: "decor", price: 299, upiPrice: 269, mrp: 899, discount: 67, rating: 4.8, reviews: "1.1k", tag: "Top Rated", claimed: 72, stockLeft: 8, svg: makeProductSvg("buddha", "#D97706", "#F8F9FA", "#EEF0F3") },
+      { id: 6, title: "11-in-1 Home Gym Resistance Bands Kit", fullTitle: "11-in-1 Natural Latex Resistance Tubes Set for Home Gym Workout", brand: "LyZov Fit", category: "fitness", price: 399, upiPrice: 359, mrp: 1199, discount: 67, rating: 4.6, reviews: "1.6k", tag: "Value Kit", claimed: 81, stockLeft: 11, svg: makeProductSvg("bands", "#10B981", "#F6FAF7", "#ECF5EF") },
+      { id: 7, title: "Digital LCD Kitchen Weighing Scale (10kg)", fullTitle: "High-Precision Digital Kitchen & Multipurpose LCD Weighing Scale (10kg)", brand: "LyZov Home", category: "electronics", price: 229, upiPrice: 205, mrp: 649, discount: 65, rating: 4.5, reviews: "2.1k", tag: "Essential", claimed: 69, stockLeft: 12, svg: makeProductSvg("scale", "#0284C7", "#F6F9FB", "#EBF2F7") },
+      { id: 8, title: "Adiyogi Smoke Backflow Fountain + Cones", fullTitle: "Adiyogi Lord Shiva Smoke Backflow Incense Holder + 20 Scented Cones", brand: "LyZov Divine", category: "idols", price: 159, upiPrice: 139, mrp: 499, discount: 68, rating: 4.7, reviews: "4.3k", tag: "Under ₹199", claimed: 94, stockLeft: 4, svg: makeProductSvg("shiva", "#7C3AED", "#F9F7FB", "#F1ECF7") }
+    ];
+
+    let state = {
+      style: 'clean2',
+      viewport: 'desktop',
+      hybridDark: false,
+      activeCat: 'all',
+      maxPrice: 9999,
+      sortBy: 'popular',
+      bannerIdx: 0,
+      cartCount: 2,
+      timerSec: 16704,
+      claimedCoupons: { FIRST40: false, COMBO10: false }
+    };
+
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      box.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => box.classList.add('hidden'), 2000);
+    }
+    function addCart(title) { state.cartCount++; showToast(`Added "${title}" to bag`); render(); }
+    function claimCoupon(code) { state.claimedCoupons[code] = true; showToast(`Coupon ${code} applied`); render(); }
+
+    function filterProducts() {
+      let list = [...PRODUCTS];
+      if (state.activeCat === 'under199') list = list.filter(p => p.price <= 199);
+      else if (state.activeCat !== 'all') list = list.filter(p => p.category === state.activeCat);
+      if (state.maxPrice < 9999) list = list.filter(p => p.price <= state.maxPrice);
+      if (state.sortBy === 'price-asc') list.sort((a, b) => a.price - b.price);
+      else if (state.sortBy === 'price-desc') list.sort((a, b) => b.price - a.price);
+      else if (state.sortBy === 'rating') list.sort((a, b) => b.rating - a.rating);
+      return list;
+    }
+
+    function formatTimer() {
+      const h = String(Math.floor(state.timerSec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((state.timerSec % 3600) / 60)).padStart(2, '0');
+      const s = String(state.timerSec % 60).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
+    setInterval(() => {
+      if (state.timerSec > 0) state.timerSec--;
+      document.querySelectorAll('.live-deal-timer').forEach(el => { el.textContent = formatTimer(); });
+    }, 1000);
+
+    function setStyle(s) { state.style = s; state.activeCat = 'all'; state.maxPrice = 9999; render(); }
+    function setViewport(vp) { state.viewport = vp; render(); }
+    function toggleHybridDark() { state.hybridDark = !state.hybridDark; render(); }
+    function setCat(c) { state.activeCat = c; render(); }
+    function setMaxPrice(p) { state.maxPrice = state.maxPrice === p ? 9999 : p; render(); }
+    function setSort(s) { state.sortBy = s; render(); }
+    function nextBanner(d) { state.bannerIdx = (state.bannerIdx + d + REAL_BANNERS.length) % REAL_BANNERS.length; render(); }
+
+    // =========================================================================
+    // NEW CLEANER STYLE 1 (v4): "MINIMAL EDITORIAL MARKETPLACE"
+    // Inspired by Nykaa / Myntra Clean / Apple Store × Flipkart Search & Categories
+    // Zero loud banners, generous whitespace, calm neutral tones, crisp typography
+    // =========================================================================
+    function renderClean1() {
+      const dark = state.hybridDark;
+      const isMob = state.viewport === 'mobile';
+      const b = REAL_BANNERS[state.bannerIdx];
+      const filtered = filterProducts();
+
+      const bgPage = dark ? 'bg-[#0B0C0E] text-slate-100' : 'bg-[#FAFAFA] text-slate-900';
+      const bgSurface = dark ? 'bg-[#121418] border-neutral-800/80' : 'bg-white border-slate-200/70';
+      const bgSoft = dark ? 'bg-[#171A20]' : 'bg-[#F3F2EE]';
+      const muted = dark ? 'text-slate-400' : 'text-slate-500';
+      const logoSrc = dark ? './lyzov-logo-dark.webp' : './lyzov-logo-light.webp';
+
+      return `
+        <div class="${bgPage} pb-14">
+          <!-- Single Ultra-Clean Header (No noisy top promo strip) -->
+          <div class="${bgSurface} border-b px-5 sm:px-8 py-3.5">
+            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+              <img src="${logoSrc}" alt="LyZov" class="h-7 w-auto" onerror="this.outerHTML='<span class=\\'font-extrabold tracking-tight text-lg\\'>LyZov</span>'" />
+
+              <!-- Minimal Pill Search -->
+              <div class="${isMob ? 'w-full order-3' : 'flex-1 max-w-md'} flex items-center rounded-full px-4 py-2 ${dark ? 'bg-neutral-900 border border-neutral-800' : 'bg-slate-100/90 border border-transparent focus-within:bg-white focus-within:border-slate-300'} transition-all">
+                <span class="text-slate-400 text-xs mr-2.5">🔍</span>
+                <input type="text" placeholder="Search idols, fitness, diyas, decor..." class="w-full text-xs bg-transparent outline-none" />
+              </div>
+
+              <div class="flex items-center gap-5 text-xs font-medium">
+                ${!isMob ? `<button onclick="showToast('Track Order')" class="${muted} hover:text-amber-600">Track Order</button>` : ''}
+                <button onclick="showToast('Sign In')" class="${muted} hover:text-amber-600">Sign In</button>
+                <button onclick="showToast('Cart')" class="px-3.5 py-1.5 rounded-full ${dark ? 'bg-white text-slate-950' : 'bg-slate-900 text-white'} font-semibold">
+                  Bag (${state.cartCount})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="max-w-6xl mx-auto px-4 sm:px-8 space-y-8 mt-6">
+            <!-- Clean Unobstructed Banner Carousel -->
+            <div class="relative group rounded-3xl overflow-hidden border ${dark ? 'border-neutral-800 bg-[#171A20]' : 'border-slate-200/80 bg-[#f6efe8]'}">
+              <img src="${b.img}" alt="${b.title}" class="w-full h-auto max-h-[340px] object-contain mx-auto block" onerror="this.style.display='none'" />
+              <button onclick="nextBanner(-1)" class="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 dark:bg-black/70 text-slate-900 dark:text-white shadow flex items-center justify-center text-sm font-bold opacity-0 group-hover:opacity-100 transition-opacity">‹</button>
+              <button onclick="nextBanner(1)" class="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 dark:bg-black/70 text-slate-900 dark:text-white shadow flex items-center justify-center text-sm font-bold opacity-0 group-hover:opacity-100 transition-opacity">›</button>
+            </div>
+
+            <!-- Quiet, Airy Category Strip (No noisy corner badges) -->
+            <div class="flex items-center justify-between gap-3 overflow-x-auto no-scrollbar py-1">
+              ${CATEGORIES.map(c => {
+                const active = state.activeCat === c.id;
+                return `
+                  <button onclick="setCat('${c.id}')" class="flex flex-col items-center gap-2 min-w-[72px] group">
+                    <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-xl transition-all ${active ? 'bg-amber-500 text-slate-950 shadow-sm' : (dark ? 'bg-[#15181E] border border-neutral-800 group-hover:border-neutral-600' : 'bg-white border border-slate-200/80 group-hover:border-slate-400')}">
+                      ${c.icon}
+                    </div>
+                    <span class="text-xs ${active ? 'font-bold text-amber-600' : `font-medium ${muted}`}">${isMob ? c.short : c.name}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Minimal 1-Line Assurance Divider -->
+            <div class="border-y ${dark ? 'border-neutral-800/80' : 'border-slate-200/80'} py-3.5 flex flex-wrap items-center justify-around gap-4 text-xs ${muted}">
+              <span>✓ Cash on Delivery Available</span>
+              <span>✓ Extra Savings on UPI</span>
+              <span>✓ 7-Day Easy Replacement</span>
+              ${!isMob ? `<span>✓ Tracked Pan-India Delivery</span>` : ''}
+            </div>
+
+            <!-- Clean, Breathable Product Grid -->
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <div>
+                  <h2 class="text-lg font-bold tracking-tight">Curated Picks</h2>
+                  <p class="text-xs ${muted} mt-0.5">${filtered.length} hand-inspected essentials</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  ${[199, 299].map(pr => `
+                    <button onclick="setMaxPrice(${pr})" class="px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${state.maxPrice === pr ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-slate-950 dark:border-amber-500' : (dark ? 'border-neutral-800 text-slate-300' : 'border-slate-200 text-slate-600 bg-white')}">Under ₹${pr}</button>
+                  `).join('')}
+                  <select onchange="setSort(this.value)" class="px-3 py-1.5 rounded-full text-xs font-medium border ${bgSurface} outline-none">
+                    <option value="popular">Recommended</option>
+                    <option value="price-asc">Price: Low to High</option>
+                    <option value="rating">Top Rated</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid ${isMob ? 'grid-cols-2 gap-3' : 'grid-cols-4 gap-5'}">
+                ${filtered.map(p => `
+                  <div class="group ${bgSurface} border rounded-2xl overflow-hidden flex flex-col justify-between transition-all hover:shadow-md">
+                    <div>
+                      <div class="relative aspect-[4/3.5] h-40 overflow-hidden">
+                        ${p.svg}
+                        <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full ${dark ? 'bg-black/70 text-slate-200' : 'bg-white/90 text-slate-700'} text-[11px] font-semibold shadow-sm">★ ${p.rating}</span>
+                      </div>
+                      <div class="p-4">
+                        <p class="text-[11px] font-medium ${muted}">${p.brand}</p>
+                        <h3 class="text-xs sm:text-sm font-semibold line-clamp-1 mt-0.5">${p.title}</h3>
+                        <div class="flex items-baseline gap-2 mt-2">
+                          <span class="text-sm sm:text-base font-bold">₹${p.price}</span>
+                          <span class="text-xs line-through ${muted}">₹${p.mrp}</span>
+                          <span class="text-xs font-semibold text-emerald-600">${p.discount}% off</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="px-4 pb-4">
+                      <button onclick="addCart('${p.title.replace(/'/g, '')}')" class="w-full py-2 rounded-xl border ${dark ? 'border-neutral-700 hover:bg-white hover:text-slate-950' : 'border-slate-200 hover:bg-slate-900 hover:text-white'} text-xs font-semibold transition-colors">
+                        Add to Bag
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // NEW CLEANER STYLE 2 (v5): "ARCHITECTURAL CLEAN BENTO"
+    // Inspired by Tata CLiQ Palette / Cred Store × Amazon Clean Bento
+    // Neat non-overlapping Bento boxes, horizontal pill filter bar, calm elegance
+    // =========================================================================
+    function renderClean2() {
+      const dark = state.hybridDark;
+      const isMob = state.viewport === 'mobile';
+      const b = REAL_BANNERS[state.bannerIdx];
+      const filtered = filterProducts();
+
+      const bgPage = dark ? 'bg-[#0D0E11] text-slate-100' : 'bg-[#F4F4F6] text-slate-900';
+      const bgCard = dark ? 'bg-[#15171C] border-neutral-800' : 'bg-white border-slate-200/70';
+      const muted = dark ? 'text-slate-400' : 'text-slate-500';
+      const logoSrc = dark ? './lyzov-logo-dark.webp' : './lyzov-logo-light.webp';
+
+      return `
+        <div class="${bgPage} pb-14">
+          <!-- Clean Sticky Header + Integrated Pill Category Bar -->
+          <div class="${bgCard} border-b">
+            <div class="max-w-6xl mx-auto px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <img src="${logoSrc}" alt="LyZov" class="h-7 w-auto" onerror="this.outerHTML='<span class=\\'font-black text-lg\\'>LyZov</span>'" />
+                ${!isMob ? `<span class="text-xs ${muted} border-l ${dark ? 'border-neutral-800' : 'border-slate-200'} pl-3">📍 Pan-India Express</span>` : ''}
+              </div>
+
+              <div class="${isMob ? 'w-full order-3' : 'flex-1 max-w-lg'} flex items-center rounded-xl px-3.5 py-2 border ${dark ? 'bg-neutral-900 border-neutral-800' : 'bg-slate-50 border-slate-200'}">
+                <span class="text-slate-400 text-xs mr-2">🔍</span>
+                <input type="text" placeholder="Search curated products on LyZov..." class="w-full text-xs bg-transparent outline-none" />
+              </div>
+
+              <div class="flex items-center gap-2.5 text-xs font-semibold">
+                <button onclick="showToast('Sign In')" class="px-3 py-1.5 rounded-lg border ${dark ? 'border-neutral-800' : 'border-slate-200'}">Sign In</button>
+                <button onclick="showToast('Cart')" class="px-3.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold">🛒 ${state.cartCount}</button>
+              </div>
+            </div>
+
+            <!-- Sleek Pill Filter Sub-Bar -->
+            <div class="max-w-6xl mx-auto px-5 py-2.5 border-t ${dark ? 'border-neutral-800/60' : 'border-slate-100'} flex items-center gap-2 overflow-x-auto no-scrollbar">
+              ${CATEGORIES.map(c => {
+                const active = state.activeCat === c.id;
+                return `<button onclick="setCat('${c.id}')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${active ? (dark ? 'bg-white text-slate-950' : 'bg-slate-900 text-white') : `${muted} hover:bg-slate-500/10`}">${c.icon} ${c.name}</button>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="max-w-6xl mx-auto px-4 sm:px-5 space-y-5 mt-5">
+            <!-- Clean Unobstructed Banner Carousel (Zero text box covering banner artwork) -->
+            <div class="relative group rounded-2xl overflow-hidden border ${dark ? 'border-neutral-800 bg-[#15171C]' : 'border-slate-200/80 bg-[#f6efe8]'} shadow-sm">
+              <img src="${b.img}" alt="${b.title}" class="w-full h-auto max-h-[340px] object-contain mx-auto block cursor-pointer" onclick="showToast('Explore Collection')" onerror="this.style.display='none'" />
+              <button onclick="nextBanner(-1)" aria-label="Previous banner" class="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 dark:bg-black/70 text-slate-900 dark:text-white shadow flex items-center justify-center text-sm font-bold opacity-0 group-hover:opacity-100 transition-opacity">‹</button>
+              <button onclick="nextBanner(1)" aria-label="Next banner" class="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 dark:bg-black/70 text-slate-900 dark:text-white shadow flex items-center justify-center text-sm font-bold opacity-0 group-hover:opacity-100 transition-opacity">›</button>
+              <div class="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/25 backdrop-blur-sm">
+                ${REAL_BANNERS.map((_, idx) => `<button onclick="state.bannerIdx=${idx}; render();" class="h-1.5 rounded-full transition-all ${state.bannerIdx === idx ? 'w-5 bg-white' : 'w-1.5 bg-white/60'}"></button>`).join('')}
+              </div>
+            </div>
+
+            <!-- Clean 2-Card Bento Row (Spotlight Deal + Price Point Selector) -->
+            <div class="grid grid-cols-1 ${isMob ? '' : 'md:grid-cols-2'} gap-4">
+              <!-- Clean Deal Spotlight Tile -->
+              <div class="${bgCard} border rounded-2xl p-4 flex items-center justify-between gap-4">
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-bold text-amber-600">Spotlight Deal</span>
+                    <span class="text-[11px] font-mono ${muted} live-deal-timer">${formatTimer()}</span>
+                  </div>
+                  <h3 class="text-sm font-bold">12pc Water Sensor LED Diyas</h3>
+                  <div class="flex items-baseline gap-2">
+                    <span class="text-base font-extrabold">₹199</span>
+                    <span class="text-xs line-through ${muted}">₹599</span>
+                    <span class="text-xs font-semibold text-emerald-600">Save 67%</span>
+                  </div>
+                  <button onclick="addCart('12pc Water Sensor LED Diyas')" class="pt-1 text-xs font-bold underline">Add to Cart</button>
+                </div>
+                <div class="w-24 h-24 rounded-xl overflow-hidden shrink-0">${PRODUCTS[2].svg}</div>
+              </div>
+
+              <!-- Clean Budget Selector Bento Tile -->
+              <div class="${bgCard} border rounded-2xl p-4 flex flex-col justify-between">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-bold">Browse by Price Point</span>
+                  <span class="text-[11px] ${muted}">COD + UPI Eligible</span>
+                </div>
+                <div class="grid grid-cols-3 gap-2 mt-2">
+                  ${[199, 299, 399].map(pr => `
+                    <button onclick="setMaxPrice(${pr})" class="py-2.5 rounded-xl border text-center transition-all ${state.maxPrice === pr ? 'bg-amber-500 text-slate-950 border-amber-500 font-bold' : (dark ? 'border-neutral-800 hover:border-neutral-600' : 'border-slate-200/80 bg-slate-50/70 hover:border-slate-400')}">
+                      <span class="block text-[10px] ${state.maxPrice === pr ? 'text-slate-900' : muted}">Under</span>
+                      <span class="text-sm font-extrabold">₹${pr}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <!-- 3 Clean Collection Cards (Amazon Bento Simplified) -->
+            ${!isMob ? `
+            <div class="grid grid-cols-3 gap-4">
+              <div onclick="setCat('idols')" class="cursor-pointer ${bgCard} border rounded-2xl p-4 flex items-center justify-between hover:border-amber-500/60 transition-colors">
+                <div><p class="text-[11px] ${muted}">Spiritual</p><h4 class="font-bold text-sm mt-0.5">God Idols & Murtis</h4><p class="text-xs text-emerald-600 font-semibold mt-1">Starting ₹159 →</p></div>
+                <div class="w-16 h-16 rounded-xl overflow-hidden">${PRODUCTS[0].svg}</div>
+              </div>
+              <div onclick="setCat('fitness')" class="cursor-pointer ${bgCard} border rounded-2xl p-4 flex items-center justify-between hover:border-amber-500/60 transition-colors">
+                <div><p class="text-[11px] ${muted}">Active</p><h4 class="font-bold text-sm mt-0.5">Fitness & Home Gym</h4><p class="text-xs text-emerald-600 font-semibold mt-1">Up to 67% off →</p></div>
+                <div class="w-16 h-16 rounded-xl overflow-hidden">${PRODUCTS[1].svg}</div>
+              </div>
+              <div onclick="setCat('car')" class="cursor-pointer ${bgCard} border rounded-2xl p-4 flex items-center justify-between hover:border-amber-500/60 transition-colors">
+                <div><p class="text-[11px] ${muted}">Lifestyle</p><h4 class="font-bold text-sm mt-0.5">Car & Table Decor</h4><p class="text-xs text-emerald-600 font-semibold mt-1">Explore picks →</p></div>
+                <div class="w-16 h-16 rounded-xl overflow-hidden">${PRODUCTS[3].svg}</div>
+              </div>
+            </div>` : ''}
+
+            <!-- Clean White Bento Container for Product Grid -->
+            <div class="${bgCard} border rounded-2xl p-5">
+              <div class="flex items-center justify-between mb-4">
+                <h3 class="font-bold text-base">Featured Catalog (${filtered.length})</h3>
+                ${state.maxPrice < 9999 ? `<button onclick="setMaxPrice(9999)" class="text-xs font-semibold text-amber-600">Clear ₹${state.maxPrice} cap ×</button>` : `<span class="text-xs ${muted}">7-day replacement · Quality checked</span>`}
+              </div>
+
+              <div class="grid ${isMob ? 'grid-cols-2 gap-3' : 'grid-cols-4 gap-4'}">
+                ${filtered.map(p => `
+                  <div class="rounded-xl border ${dark ? 'border-neutral-800 bg-[#111318]' : 'border-slate-100 bg-slate-50/40'} p-3 flex flex-col justify-between hover:border-amber-500/50 transition-all">
+                    <div>
+                      <div class="h-36 rounded-lg overflow-hidden mb-3">${p.svg}</div>
+                      <div class="flex items-center justify-between text-[11px] ${muted}">
+                        <span>${p.brand}</span>
+                        <span>★ ${p.rating} (${p.reviews})</span>
+                      </div>
+                      <h4 class="text-xs font-semibold line-clamp-2 mt-1 leading-snug">${p.fullTitle}</h4>
+                    </div>
+                    <div class="mt-3 pt-2.5 border-t ${dark ? 'border-neutral-800' : 'border-slate-200/60'} flex items-center justify-between">
+                      <div>
+                        <span class="text-sm font-extrabold">₹${p.price}</span>
+                        <span class="text-[11px] line-through ${muted} ml-1">₹${p.mrp}</span>
+                      </div>
+                      <button onclick="addCart('${p.title.replace(/'/g, '')}')" class="px-3 py-1.5 rounded-lg ${dark ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-white'} text-xs font-semibold">+ Add</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // NEW CLEANER STYLE 3 (v6): "AIRY QUICK-SHOP MARKETPLACE"
+    // Inspired by Modern Blinkit / Zepto / Clean Meesho + Flipkart Speed
+    // Compact 2-up banners so products appear ABOVE THE FOLD + inline ADD button!
+    // =========================================================================
+    function renderClean3() {
+      const dark = state.hybridDark;
+      const isMob = state.viewport === 'mobile';
+      const filtered = filterProducts();
+
+      const bgPage = dark ? 'bg-[#0A0B0D] text-slate-100' : 'bg-white text-slate-900';
+      const bgSubtle = dark ? 'bg-[#131519] border-neutral-800' : 'bg-slate-50 border-slate-200/80';
+      const bgCard = dark ? 'bg-[#121418] border-neutral-800' : 'bg-white border-slate-200/80';
+      const muted = dark ? 'text-slate-400' : 'text-slate-500';
+      const logoSrc = dark ? './lyzov-logo-dark.webp' : './lyzov-logo-light.webp';
+
+      return `
+        <div class="${bgPage} pb-14">
+          <!-- Crisp Fast-Commerce Sticky Header -->
+          <div class="${bgCard} border-b px-4 sm:px-6 py-3">
+            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-4">
+                <img src="${logoSrc}" alt="LyZov" class="h-7 w-auto" onerror="this.outerHTML='<span class=\\'font-black text-lg\\'>LyZov</span>'" />
+                ${!isMob ? `
+                <div class="leading-tight">
+                  <div class="text-xs font-bold">Fast Pan-India Delivery</div>
+                  <div class="text-[11px] ${muted}">110001 · COD & UPI Enabled</div>
+                </div>` : ''}
+              </div>
+
+              <div class="${isMob ? 'w-full order-3' : 'flex-1 max-w-lg'} flex items-center rounded-xl px-3.5 py-2.5 ${bgSubtle} border">
+                <span class="text-slate-400 text-xs mr-2">🔍</span>
+                <input type="text" placeholder="Search 'ganesha idol', 'hand gripper', 'led diya'..." class="w-full text-xs bg-transparent outline-none" />
+              </div>
+
+              <div class="flex items-center gap-3 text-xs font-semibold">
+                <button onclick="showToast('Login')" class="${muted} hover:text-amber-600">Account</button>
+                <button onclick="showToast('Cart')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold shadow-sm">
+                  🛒 ${state.cartCount} items
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 mt-5">
+            <!-- Clean Uniform Category Tiles -->
+            <div class="grid ${isMob ? 'grid-cols-4' : 'grid-cols-8'} gap-2.5">
+              ${CATEGORIES.map(c => {
+                const active = state.activeCat === c.id;
+                return `
+                  <button onclick="setCat('${c.id}')" class="p-2.5 rounded-2xl border text-center transition-all ${active ? 'border-amber-500 bg-amber-500/10' : `${bgSubtle} hover:border-slate-300`}">
+                    <div class="text-2xl mb-1">${c.icon}</div>
+                    <div class="text-[11px] font-semibold truncate">${isMob ? c.short : c.name}</div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Clean Unobstructed Side-by-Side Promo Banners -->
+            <div class="grid grid-cols-1 ${isMob ? '' : 'md:grid-cols-2'} gap-3.5">
+              <div class="rounded-2xl overflow-hidden border ${bgSubtle} bg-[#f6efe8]">
+                <img src="./hero-banner-couple.webp" alt="Lifestyle" class="w-full h-auto object-contain block" onerror="this.style.display='none'" />
+              </div>
+              ${!isMob ? `
+              <div class="rounded-2xl overflow-hidden border ${bgSubtle} bg-[#f6efe8]">
+                <img src="./hero-banner-appliances.webp" alt="Appliances" class="w-full h-auto object-contain block" onerror="this.style.display='none'" />
+              </div>` : ''}
+            </div>
+
+            <!-- Segmented Clean Bar + Ultra-Clean Compact Cards (Inline ADD Button!) -->
+            <div>
+              <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h2 class="text-base sm:text-lg font-extrabold">Popular on LyZov</h2>
+                <div class="inline-flex p-1 rounded-xl ${bgSubtle} border text-xs font-semibold">
+                  ${[{l:'All',v:9999},{l:'≤ ₹199',v:199},{l:'≤ ₹299',v:299}].map(opt => `
+                    <button onclick="state.maxPrice=${opt.v}; render();" class="px-3 py-1 rounded-lg transition-all ${state.maxPrice === opt.v ? (dark ? 'bg-neutral-800 text-white shadow-sm' : 'bg-white text-slate-900 shadow-sm') : muted}">${opt.l}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="grid ${isMob ? 'grid-cols-2 gap-3' : 'grid-cols-4 gap-4'}">
+                ${filtered.map(p => `
+                  <div class="${bgCard} border rounded-2xl p-3 flex flex-col justify-between hover:shadow-md transition-shadow">
+                    <div>
+                      <div class="relative h-36 rounded-xl overflow-hidden mb-2.5">
+                        ${p.svg}
+                        <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-white/90 dark:bg-black/75 text-[10px] font-bold text-slate-800 dark:text-slate-200">★ ${p.rating}</span>
+                      </div>
+                      <h3 class="text-xs font-semibold line-clamp-2 leading-snug">${p.fullTitle}</h3>
+                      <p class="text-[11px] text-emerald-600 font-semibold mt-1">₹${p.upiPrice} with UPI · COD</p>
+                    </div>
+
+                    <!-- Cleanest Bottom Row: Price on Left, Crisp Compact ADD Button on Right -->
+                    <div class="flex items-center justify-between mt-3 pt-2">
+                      <div>
+                        <div class="text-sm font-extrabold leading-none">₹${p.price}</div>
+                        <div class="text-[11px] line-through ${muted} mt-0.5">₹${p.mrp}</div>
+                      </div>
+                      <button onclick="addCart('${p.title.replace(/'/g, '')}')" class="px-4 py-1.5 rounded-lg border-2 border-emerald-600 text-emerald-600 hover:bg-emerald-600 hover:text-white font-extrabold text-xs transition-colors">
+                        ADD +
+                      </button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // EARLIER VERSIONS (v1, v2, v3, Flipkart, Amazon, Meesho — ALL PRESERVED)
+    // =========================================================================
+    function renderBannerVisual(b) {
+      return `
+        <div class="relative group rounded-2xl overflow-hidden bg-[#f6efe8] shadow-sm border border-slate-200/60">
+          <img src="${b.img}" alt="${b.title}" class="w-full h-auto max-h-[340px] object-contain mx-auto block" onerror="this.style.display='none'" />
+          <button onclick="nextBanner(-1)" class="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 text-slate-900 shadow flex items-center justify-center font-bold opacity-0 group-hover:opacity-100 transition-opacity">‹</button>
+          <button onclick="nextBanner(1)" class="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/85 text-slate-900 shadow flex items-center justify-center font-bold opacity-0 group-hover:opacity-100 transition-opacity">›</button>
+        </div>
+      `;
+    }
+
+    function renderHybrid() {
+      const dark = state.hybridDark, isMob = state.viewport === 'mobile', b = REAL_BANNERS[state.bannerIdx], filtered = filterProducts();
+      const bgPage = dark ? 'bg-neutral-950 text-slate-100' : 'bg-slate-100 text-slate-900';
+      const bgCard = dark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-slate-200';
+      const muted = dark ? 'text-slate-400' : 'text-slate-500';
+      return `
+        <div class="${bgPage} pb-10">
+          <div class="bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 text-slate-950 text-xs font-extrabold px-4 py-1.5 flex items-center justify-between">
+            <span>⚡ EXTRA ₹30 OFF ON UPI ORDERS</span><span>💵 COD AVAILABLE</span>
+          </div>
+          <div class="bg-slate-950 text-white border-b border-slate-800 px-4 py-3 flex flex-wrap items-center gap-3 justify-between">
+            <img src="./lyzov-logo-dark.webp" alt="LyZov" class="h-8 w-auto" onerror="this.outerHTML='<span class=\\'font-black text-amber-400 text-xl\\'>LyZov</span>'" />
+            <div class="${isMob ? 'w-full order-3' : 'flex-1 max-w-xl'} flex items-center bg-white rounded-xl overflow-hidden border-2 border-amber-400">
+              <input type="text" placeholder="Search God Idols, Hand Grippers, LED Diyas..." class="w-full px-3 py-2 text-xs text-slate-900 outline-none" />
+              <button class="bg-amber-500 text-slate-950 font-extrabold text-xs px-4 py-2.5">Search</button>
+            </div>
+            <span class="px-3 py-1.5 rounded-lg bg-white/10 text-xs font-bold">🛒 ${state.cartCount}</span>
+          </div>
+          <div class="${bgCard} border-b px-3 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar justify-between">
+            ${CATEGORIES.map(c => `<button onclick="setCat('${c.id}')" class="flex flex-col items-center gap-1 min-w-[68px] p-1.5 rounded-xl ${state.activeCat === c.id ? 'ring-2 ring-amber-500' : ''}"><div class="w-11 h-11 rounded-2xl flex items-center justify-center text-xl" style="background:${c.bg}">${c.icon}</div><span class="text-xs font-bold whitespace-nowrap">${isMob ? c.short : c.name}</span></button>`).join('')}
+          </div>
+          <div class="px-4 space-y-4 mt-4">
+            ${renderBannerVisual(b)}
+            <div class="${bgCard} border rounded-2xl p-4">
+              <div class="flex items-center justify-between mb-3"><h3 class="font-black text-base">⚡ Deals of the Day</h3><span class="px-2.5 py-0.5 rounded bg-rose-600 text-white text-xs font-mono font-bold live-deal-timer">${formatTimer()}</span></div>
+              <div class="grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">
+                ${filtered.map(p => `<div class="rounded-xl border ${dark ? 'border-neutral-800 bg-neutral-950' : 'border-slate-200 bg-white'} p-3 flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><h4 class="text-xs font-semibold line-clamp-2">${p.fullTitle}</h4><div class="flex items-baseline gap-1.5 mt-2"><span class="text-base font-black">₹${p.price}</span><span class="text-xs line-through ${muted}">₹${p.mrp}</span></div><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="mt-2.5 w-full py-1.5 rounded-lg bg-amber-500 text-slate-950 font-extrabold text-xs">+ Add to Cart</button></div>`).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHybrid2() {
+      const dark = state.hybridDark, isMob = state.viewport === 'mobile', b = REAL_BANNERS[state.bannerIdx], filtered = filterProducts();
+      const bgPage = dark ? 'bg-[#090A0D] text-slate-100' : 'bg-[#F6F5F2] text-slate-900';
+      const bgCard = dark ? 'bg-[#13161C] border-neutral-800' : 'bg-white border-slate-200';
+      const muted = dark ? 'text-slate-400' : 'text-slate-500';
+      return `
+        <div class="${bgPage} pb-10">
+          <div class="${bgCard} border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <span class="font-black text-amber-500 text-xl">♛ LyZov</span>
+            <div class="${isMob ? 'w-full order-3' : 'flex-1 max-w-xl'} flex items-center rounded-full overflow-hidden border ${dark ? 'bg-neutral-900 border-neutral-700' : 'bg-slate-50 border-slate-300'}"><input placeholder="Search 500+ curated products..." class="w-full px-4 py-2 text-xs bg-transparent outline-none"/><button class="bg-amber-500 text-slate-950 font-extrabold text-xs px-4 py-2 rounded-full m-0.5">Search</button></div>
+            <span class="px-3 py-1.5 rounded-full bg-amber-500 text-slate-950 font-extrabold text-xs">🛒 ${state.cartCount}</span>
+          </div>
+          <div class="bg-[#f6efe8] overflow-hidden">
+            <img src="${b.img}" class="w-full h-auto max-h-[320px] object-contain mx-auto block" onerror="this.style.display='none'" />
+          </div>
+          <div class="px-4 mt-4 relative z-10 space-y-4">
+            <div class="grid ${isMob ? 'grid-cols-1' : 'grid-cols-4'} gap-3">
+              <div class="${bgCard} border rounded-2xl p-3.5 shadow-lg"><h3 class="font-extrabold text-xs mb-2">🛕 Divine Puja</h3><div class="grid grid-cols-2 gap-2"><div class="h-16">${PRODUCTS[0].svg}</div><div class="h-16">${PRODUCTS[7].svg}</div></div></div>
+              <div class="${bgCard} border rounded-2xl p-3.5 shadow-lg"><h3 class="font-extrabold text-xs mb-2">🏋️ Fitness Gear</h3><div class="grid grid-cols-2 gap-2"><div class="h-16">${PRODUCTS[1].svg}</div><div class="h-16">${PRODUCTS[5].svg}</div></div></div>
+              <div class="${bgCard} border rounded-2xl p-3.5 shadow-lg"><h3 class="font-extrabold text-xs mb-2">🏷️ Shop By Price</h3><div class="grid grid-cols-2 gap-1.5">${[199,249,299,399].map(pr=>`<button onclick="setMaxPrice(${pr})" class="rounded-lg p-1.5 text-xs font-black border border-amber-500/30">≤ ₹${pr}</button>`).join('')}</div></div>
+              <div class="rounded-2xl p-3.5 shadow-lg bg-amber-500 text-slate-950 font-black flex flex-col justify-between"><span class="text-xs">⚡ Steal of Hour</span><div class="text-sm">12pc LED Diyas @ ₹179</div><button onclick="addCart('12pc LED Diyas')" class="py-1 rounded bg-slate-950 text-white text-xs">Grab →</button></div>
+            </div>
+            <div class="${bgCard} border rounded-2xl p-4 grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">
+              ${filtered.map(p => `<div class="rounded-xl border ${dark ? 'border-neutral-800' : 'border-slate-200'} p-3 flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><h4 class="text-xs font-semibold line-clamp-2">${p.fullTitle}</h4><div class="font-black mt-1">₹${p.price} <span class="text-xs line-through ${muted}">₹${p.mrp}</span></div><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="mt-2 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-xs">Add to Bag</button></div>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHybrid3() {
+      const dark = state.hybridDark, isMob = state.viewport === 'mobile', b = REAL_BANNERS[state.bannerIdx], filtered = filterProducts();
+      const bgPage = dark ? 'bg-neutral-950 text-slate-100' : 'bg-amber-50/30 text-slate-900';
+      const bgCard = dark ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-slate-200';
+      return `
+        <div class="${bgPage} pb-10">
+          <div class="bg-rose-600 text-white text-xs font-black px-4 py-1.5 flex justify-between"><span>🔥 SALE ENDS IN <span class="font-mono live-deal-timer">${formatTimer()}</span></span><span>🎁 CODE: FIRST40</span></div>
+          <div class="p-4 space-y-4">
+            ${renderBannerVisual(b)}
+            <div class="grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">
+              ${filtered.map(p => `<div class="${bgCard} border rounded-xl p-3 flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><h4 class="text-xs font-semibold line-clamp-2">${p.fullTitle}</h4><div class="font-black text-base mt-1">₹${p.price}</div><div class="text-xs font-bold text-emerald-600">💳 ₹${p.upiPrice} with UPI</div><div class="grid grid-cols-2 gap-1.5 mt-2"><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="py-1.5 rounded border border-amber-500 text-amber-600 text-xs font-bold">+ Cart</button><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="py-1.5 rounded bg-amber-500 text-slate-950 text-xs font-black">⚡ Buy</button></div></div>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderFlipkart() {
+      const isMob = state.viewport === 'mobile', b = REAL_BANNERS[state.bannerIdx], filtered = filterProducts();
+      return `<div class="bg-[#F1F3F6] text-slate-900 pb-10"><div class="bg-[#2874F0] text-white px-4 py-2.5 flex justify-between items-center"><div class="font-black italic text-lg">LyZov <span class="text-xs text-[#FFE500]">Plus ✦</span></div><span class="text-xs font-bold">🛒 Cart (${state.cartCount})</span></div><div class="max-w-6xl mx-auto p-3 space-y-3">${renderBannerVisual(b)}<div class="bg-white p-4 rounded-sm grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">${filtered.map(p => `<div class="border p-3 bg-white flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><h4 class="text-xs line-clamp-2">${p.fullTitle}</h4><div class="font-extrabold mt-1">₹${p.price} <span class="text-xs text-emerald-700">${p.discount}% off</span></div><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="mt-2 py-1.5 bg-[#FF9F00] text-white text-xs font-bold">ADD TO CART</button></div>`).join('')}</div></div></div>`;
+    }
+
+    function renderAmazon() {
+      const isMob = state.viewport === 'mobile', filtered = filterProducts();
+      return `<div class="bg-[#E3E6E6] text-slate-900 pb-10"><div class="bg-[#131921] text-white px-4 py-2.5 flex justify-between items-center"><div class="font-black text-lg">LyZov<span class="text-[#FF9900]">.in</span></div><span class="text-xs font-bold text-[#FF9900]">🛒 Cart (${state.cartCount})</span></div><div class="max-w-6xl mx-auto p-3"><div class="bg-white p-4 grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">${filtered.map(p => `<div class="border p-3 bg-white flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><span class="bg-[#CC0C39] text-white text-xs font-bold px-1.5 py-0.5 self-start">${p.discount}% off</span><h4 class="text-xs mt-1 line-clamp-2">${p.fullTitle}</h4><div class="font-bold mt-1">₹${p.price}</div><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="mt-2 py-1.5 rounded-full bg-[#FFD814] text-slate-950 text-xs font-semibold">Add to Cart</button></div>`).join('')}</div></div></div>`;
+    }
+
+    function renderMeesho() {
+      const isMob = state.viewport === 'mobile', filtered = filterProducts();
+      return `<div class="bg-white text-slate-900 pb-10"><div class="border-b px-4 py-2.5 flex justify-between items-center"><div class="font-black text-xl text-[#9F2089]">LyZov</div><span class="text-xs font-bold text-[#9F2089]">🛒 Cart (${state.cartCount})</span></div><div class="max-w-6xl mx-auto p-4 grid ${isMob ? 'grid-cols-2' : 'grid-cols-4'} gap-3">${filtered.map(p => `<div class="border rounded-xl p-3 flex flex-col justify-between"><div class="h-32 mb-2">${p.svg}</div><h4 class="text-xs text-slate-600 line-clamp-2">${p.fullTitle}</h4><div class="font-black text-base mt-1">₹${p.price}</div><div class="text-xs font-bold text-emerald-700">₹${p.upiPrice} with UPI</div><button onclick="addCart('${p.title.replace(/'/g, '')}')" class="mt-2 py-1.5 rounded border border-[#9F2089] text-[#9F2089] text-xs font-bold">Add to Cart</button></div>`).join('')}</div></div>`;
+    }
+
+    function render() {
+      document.querySelectorAll('.style-tab').forEach(btn => {
+        const active = btn.dataset.style === state.style;
+        btn.className = `style-tab shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${active ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`;
+      });
+      document.getElementById('viewportFrame').style.maxWidth = state.viewport === 'mobile' ? '400px' : '1280px';
+      document.getElementById('vpDesktop').className = `px-2.5 py-1 rounded text-xs font-semibold ${state.viewport === 'desktop' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`;
+      document.getElementById('vpMobile').className = `px-2.5 py-1 rounded text-xs font-semibold ${state.viewport === 'mobile' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`;
+
+      const supportsDark = state.style.startsWith('clean') || state.style.startsWith('hybrid');
+      const darkBtn = document.getElementById('hybridThemeBtn');
+      darkBtn.style.display = supportsDark ? 'inline-block' : 'none';
+      darkBtn.textContent = state.hybridDark ? '☀️ Light Store' : '🌙 Dark Store';
+
+      const mount = document.getElementById('stageMount');
+      if (state.style === 'clean1') mount.innerHTML = renderClean1();
+      else if (state.style === 'clean2') mount.innerHTML = renderClean2();
+      else if (state.style === 'clean3') mount.innerHTML = renderClean3();
+      else if (state.style === 'hybrid') mount.innerHTML = renderHybrid();
+      else if (state.style === 'hybrid2') mount.innerHTML = renderHybrid2();
+      else if (state.style === 'hybrid3') mount.innerHTML = renderHybrid3();
+      else if (state.style === 'flipkart') mount.innerHTML = renderFlipkart();
+      else if (state.style === 'amazon') mount.innerHTML = renderAmazon();
+      else mount.innerHTML = renderMeesho();
+    }
+    render();
+  </script>
+</body>
+</html>

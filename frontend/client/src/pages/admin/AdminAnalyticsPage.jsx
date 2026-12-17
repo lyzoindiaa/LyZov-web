@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Line, Doughnut } from "react-chartjs-2";
 import {
   Chart as ChartJS,
@@ -50,6 +51,8 @@ const StatCard = ({ icon: Icon, label, value, colorClass }) => (
 
 const AdminAnalyticsPage = () => {
   const [stats, setStats] = useState(null);
+  const { pathname } = useLocation();
+  const ordersBasePath = pathname.startsWith("/admin") ? "/admin/orders" : "/seller/orders";
 
   useEffect(() => {
     (async () => {
@@ -199,7 +202,11 @@ const AdminAnalyticsPage = () => {
             <p className="py-3 text-sm text-stone">No recent orders yet.</p>
           ) : (
             stats.recentOrders.map((order) => (
-              <div key={order._id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+              <Link
+                key={order._id}
+                to={`${ordersBasePath}/${order._id}`}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm rounded-lg px-2 -mx-2 transition-colors hover:bg-[var(--bg-subtle)]"
+              >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--accent-bg)] text-[var(--accent)]">
                     {order.items?.find((item) => item.image)?.image ? (
@@ -223,7 +230,7 @@ const AdminAnalyticsPage = () => {
                   <Badge tone={statusTones[order.orderStatus] || "neutral"}>{order.orderStatus || "pending"}</Badge>
                   <span className="font-semibold tabular-nums whitespace-nowrap">{formatCurrency(order.totalPrice || 0)}</span>
                 </div>
-              </div>
+              </Link>
             ))
           )}
         </div>

@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LyZov — Master Application Redesign Prototype (Dark & Light Modes)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    /* -------------------------------------------------------------
+       GLOBAL CSS TOKENS (DARK & LIGHT MODES)
+    -------------------------------------------------------------- */
+    :root {
+      /* LIGHT MODE TOKENS (Default) */
+      --bg-base: #F8F7F4;
+      --bg-surface: #FFFFFF;
+      --bg-muted: #F0EDE6;
+      --border-subtle: #E5E1D8;
+      --border-hover: #C5BFB0;
+      --ink-primary: #121316;
+      --ink-muted: #64676E;
+      --ink-subtle: #9699A0;
+      --accent-gold: #B8860B;
+      --accent-gold-bg: rgba(184, 134, 11, 0.10);
+      --accent-emerald: #059669;
+      --accent-emerald-bg: rgba(5, 150, 105, 0.10);
+      --accent-indigo: #4F46E5;
+      --accent-indigo-bg: rgba(79, 70, 229, 0.10);
+      --accent-rose: #E11D48;
+      --accent-rose-bg: rgba(225, 29, 72, 0.10);
+      --card-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.04);
+      --font-display: 'Cinzel', serif;
+      --font-body: 'Plus Jakarta Sans', sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    [data-theme="dark"] {
+      /* DARK MODE TOKENS (Obsidian True Black) */
+      --bg-base: #0B0C0E;
+      --bg-surface: #131518;
+      --bg-muted: #1A1D21;
+      --border-subtle: #23272D;
+      --border-hover: #3A3F47;
+      --ink-primary: #F4F4F6;
+      --ink-muted: #9CA3AF;
+      --ink-subtle: #6B7280;
+      --accent-gold: #D4AF37;
+      --accent-gold-bg: rgba(212, 175, 55, 0.12);
+      --accent-emerald: #10B981;
+      --accent-emerald-bg: rgba(16, 185, 129, 0.12);
+      --accent-indigo: #6366F1;
+      --accent-indigo-bg: rgba(99, 102, 241, 0.12);
+      --accent-rose: #F43F5E;
+      --accent-rose-bg: rgba(244, 63, 94, 0.12);
+      --card-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      transition: background-color 0.25s ease, border-color 0.25s ease, color 0.2s ease;
+    }
+
+    body {
+      font-family: var(--font-body);
+      background-color: var(--bg-base);
+      color: var(--ink-primary);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* -------------------------------------------------------------
+       TOP INTERACTIVE NAVIGATION CONTROLLER
+    -------------------------------------------------------------- */
+    .prototype-bar {
+      position: sticky;
+      top: 0;
+      z-index: 9999;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 10px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      backdrop-filter: blur(12px);
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: var(--accent-gold);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .brand-badge {
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-gold-bg);
+      color: var(--accent-gold);
+      border: 1px solid var(--accent-gold);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .control-cluster {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .section-pills {
+      display: flex;
+      background: var(--bg-muted);
+      padding: 3px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .section-pill {
+      background: transparent;
+      border: none;
+      padding: 6px 14px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: pointer;
+      border-radius: 8px;
+      transition: all 0.2s;
+    }
+
+    .section-pill.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    .screen-select {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .theme-toggle-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-muted);
+      border: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .theme-toggle-btn:hover {
+      border-color: var(--accent-gold);
+    }
+
+    /* -------------------------------------------------------------
+       STAGE CONTAINER
+    -------------------------------------------------------------- */
+    .viewport-stage {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 24px;
+      animation: fadeIn 0.3s ease-in-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .screen-view {
+      display: none;
+    }
+
+    .screen-view.active {
+      display: block;
+    }
+
+    /* -------------------------------------------------------------
+       COMPONENT CARDS & COMMON ELEMENTS
+    -------------------------------------------------------------- */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      box-shadow: var(--card-shadow);
+      padding: 24px;
+    }
+
+    .btn-gold {
+      background: var(--accent-gold);
+      color: #000000;
+      font-weight: 700;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.8rem;
+      letter-spacing: 0.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-gold:hover {
+      opacity: 0.92;
+      transform: translateY(-1px);
+    }
+
+    .btn-glass {
+      background: var(--bg-muted);
+      border: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+      font-weight: 600;
+      padding: 10px 18px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+
+    .btn-glass:hover {
+      border-color: var(--border-hover);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .badge-gold { background: var(--accent-gold-bg); color: var(--accent-gold); border: 1px solid var(--accent-gold); }
+    .badge-emerald { background: var(--accent-emerald-bg); color: var(--accent-emerald); }
+    .badge-indigo { background: var(--accent-indigo-bg); color: var(--accent-indigo); }
+    .badge-amber { background: rgba(245, 158, 11, 0.12); color: #F59E0B; }
+
+    /* -------------------------------------------------------------
+       SCREEN 1: HOMEPAGE HERO
+    -------------------------------------------------------------- */
+    .hero-split {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 48px;
+      align-items: center;
+      min-height: 520px;
+    }
+
+    .hero-title {
+      font-family: var(--font-display);
+      font-size: 3.5rem;
+      line-height: 1.1;
+      font-weight: 700;
+      margin-bottom: 20px;
+      letter-spacing: -0.5px;
+    }
+
+    .hero-desc {
+      font-size: 1.05rem;
+      color: var(--ink-muted);
+      line-height: 1.6;
+      margin-bottom: 32px;
+      max-width: 520px;
+    }
+
+    .hero-visual-card {
+      background: linear-gradient(145deg, var(--bg-muted), var(--bg-surface));
+      border: 1px solid var(--border-subtle);
+      border-radius: 24px;
+      height: 480px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 32px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-visual-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at top right, var(--accent-gold-bg), transparent 70%);
+      pointer-events: none;
+    }
+
+    .marquee-bar {
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 12px 0;
+      margin: 40px 0;
+      display: flex;
+      justify-content: space-around;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+
+    /* -------------------------------------------------------------
+       SCREEN 2: SHOP / CATALOG
+    -------------------------------------------------------------- */
+    .shop-layout {
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      gap: 32px;
+    }
+
+    .catalog-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+    }
+
+    .product-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+    }
+
+    .product-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--accent-gold);
+      box-shadow: var(--card-shadow);
+    }
+
+    .product-img-box {
+      height: 280px;
+      background: var(--bg-muted);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      color: var(--ink-muted);
+    }
+
+    .product-info {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .product-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .price-cluster {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .price-sale {
+      font-size: 1.15rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      font-family: var(--font-mono);
+    }
+
+    .price-mrp {
+      font-size: 0.85rem;
+      color: var(--ink-subtle);
+      text-decoration: line-through;
+      font-family: var(--font-mono);
+    }
+
+    /* -------------------------------------------------------------
+       SCREEN 3: PRODUCT DETAILS (PDP)
+    -------------------------------------------------------------- */
+    .pdp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 48px;
+    }
+
+    .pdp-gallery {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      height: 520px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-display);
+      font-size: 1.5rem;
+      color: var(--ink-muted);
+    }
+
+    .pdp-details {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .pill-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .size-pill {
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .size-pill.active {
+      border-color: var(--accent-gold);
+      background: var(--accent-gold-bg);
+      color: var(--accent-gold);
+    }
+
+    /* -------------------------------------------------------------
+       SCREEN 4: SELLER PAYOUTS & EARNINGS
+    -------------------------------------------------------------- */
+    .metric-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .metric-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .metric-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--ink-muted);
+    }
+
+    .metric-value {
+      font-size: 1.8rem;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      color: var(--ink-primary);
+    }
+
+    .table-container {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.8rem;
+    }
+
+    th {
+      background: var(--bg-muted);
+      color: var(--ink-muted);
+      padding: 14px 18px;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-size: 0.7rem;
+      letter-spacing: 0.5px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    td {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+    }
+
+    tr:hover td {
+      background: var(--bg-muted);
+    }
+
+    /* -------------------------------------------------------------
+       SCREEN 5: SUPER ADMIN 1-CLICK PAYOUT CONSOLIDATION
+    -------------------------------------------------------------- */
+    .settlement-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: 16px;
+      background: var(--bg-surface);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .calc-box {
+      background: var(--bg-muted);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      font-size: 0.8rem;
+    }
+
+    .net-banner {
+      grid-column: span 2;
+      background: var(--accent-emerald-bg);
+      border: 1px solid var(--accent-emerald);
+      border-radius: 10px;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .net-banner .amount {
+      font-size: 1.6rem;
+      font-weight: 900;
+      font-family: var(--font-mono);
+      color: var(--accent-emerald);
+    }
+  </style>
+</head>
+<body data-theme="dark">
+
+  <!-- TOP PROTOYPE CONTROLLER -->
+  <header class="prototype-bar">
+    <div class="brand-cluster">
+      <div class="brand-logo">♛ LyZov</div>
+      <span class="brand-badge">Master Blueprint v2.0</span>
+    </div>
+
+    <div class="control-cluster">
+      <div class="section-pills">
+        <button class="section-pill active" onclick="switchSection('storefront')">🛍️ Storefront</button>
+        <button class="section-pill" onclick="switchSection('seller')">💼 Seller Admin</button>
+        <button class="section-pill" onclick="switchSection('superadmin')">⚡ Super Admin</button>
+        <button class="section-pill" onclick="switchSection('customer')">👤 Customer Portal</button>
+      </div>
+
+      <select id="screenDropdown" class="screen-select" onchange="switchScreen(this.value)">
+        <!-- Injected via JS based on section -->
+      </select>
+
+      <button class="theme-toggle-btn" onclick="toggleTheme()">
+        <span id="themeIcon">☀️</span>
+        <span id="themeLabel">Light Mode</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- VIEWPORT STAGE -->
+  <main class="viewport-stage">
+
+    <!-- =========================================================
+         SCREEN 1: STOREFRONT HOME
+    ========================================================== -->
+    <div id="screen-home" class="screen-view active">
+      <div class="hero-split">
+        <div>
+          <span class="badge badge-gold" style="margin-bottom: 14px;">Collection Winter 2026</span>
+          <h1 class="hero-title">Timeless Luxury, Crafted for the Modern Gentleman.</h1>
+          <p class="hero-desc">Discover precision tailoring, 100% genuine mulberry silks, and handmade Italian leather accessories with direct insured delivery.</p>
+          <div style="display: flex; gap: 14px;">
+            <button class="btn-gold" onclick="switchScreen('screen-shop')">Explore Catalog →</button>
+            <button class="btn-glass">Editorial Lookbook</button>
+          </div>
+        </div>
+        <div class="hero-visual-card">
+          <span class="badge badge-gold" style="align-self: flex-start; margin-bottom: 8px;">Aeterna Bespoke</span>
+          <h2 style="font-family: var(--font-display); font-size: 1.8rem; margin-bottom: 8px;">Mulberry Silk Bomber Jacket</h2>
+          <div class="price-cluster">
+            <span class="price-sale">₹2,450</span>
+            <span class="price-mrp">₹2,900</span>
+            <span class="badge badge-emerald">Save 15%</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="marquee-bar">
+        <span>✨ 7-Day In-House Return Window</span>
+        <span>•</span>
+        <span>🚚 Insured Pan-India Express Delivery</span>
+        <span>•</span>
+        <span>🛡️ 100% Brand Authenticity Guaranteed</span>
+        <span>•</span>
+        <span>💳 Instant UPI & COD Available</span>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         SCREEN 2: STOREFRONT SHOP / CATALOG
+    ========================================================== -->
+    <div id="screen-shop" class="screen-view">
+      <div class="shop-layout">
+        <aside class="card" style="padding: 18px;">
+          <h3 style="font-size: 0.9rem; font-weight: 800; margin-bottom: 16px;">FILTERS</h3>
+          <div style="margin-bottom: 20px;">
+            <span class="metric-label" style="display: block; margin-bottom: 8px;">Category</span>
+            <label style="display: block; font-size: 0.8rem; margin-bottom: 6px;"><input type="checkbox" checked> Silk Bombers (42)</label>
+            <label style="display: block; font-size: 0.8rem; margin-bottom: 6px;"><input type="checkbox"> Cashmere Knitwear (18)</label>
+            <label style="display: block; font-size: 0.8rem;"><input type="checkbox"> Oxford Derbies (29)</label>
+          </div>
+          <div>
+            <span class="metric-label" style="display: block; margin-bottom: 8px;">Max Price</span>
+            <input type="range" style="width: 100%;" min="1000" max="10000" value="5000">
+          </div>
+        </aside>
+
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+            <span style="font-size: 0.85rem; color: var(--ink-muted);">Showing <strong>89</strong> Handcrafted Pieces</span>
+            <select class="screen-select">
+              <option>Sort by: Featured</option>
+              <option>Price: Low to High</option>
+              <option>Price: High to Low</option>
+            </select>
+          </div>
+
+          <div class="catalog-grid">
+            <div class="product-card" onclick="switchScreen('screen-pdp')">
+              <div class="product-img-box">
+                <span class="badge badge-gold" style="position: absolute; top: 12px; left: 12px;">-15% OFF</span>
+                [Editorial Silk Jacket]
+              </div>
+              <div class="product-info">
+                <span style="font-size: 0.7rem; color: var(--accent-gold); font-weight: 700;">AETERNA BESPOKE</span>
+                <h4 class="product-title">Mulberry Silk Bomber Jacket</h4>
+                <div class="price-cluster">
+                  <span class="price-sale">₹2,450</span>
+                  <span class="price-mrp">₹2,900</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="product-card">
+              <div class="product-img-box">[Pure Cashmere Knit]</div>
+              <div class="product-info">
+                <span style="font-size: 0.7rem; color: var(--accent-gold); font-weight: 700;">HERITAGE KNITWEAR</span>
+                <h4 class="product-title">Ribbed Cashmere Sweater</h4>
+                <div class="price-cluster">
+                  <span class="price-sale">₹4,200</span>
+                  <span class="price-mrp">₹5,000</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="product-card">
+              <div class="product-img-box">[Handcrafted Leather]</div>
+              <div class="product-info">
+                <span style="font-size: 0.7rem; color: var(--accent-gold); font-weight: 700;">FLORENTINE LEATHER</span>
+                <h4 class="product-title">Classic Oxford Brogues</h4>
+                <div class="price-cluster">
+                  <span class="price-sale">₹6,800</span>
+                  <span class="price-mrp">₹7,500</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         SCREEN 3: PRODUCT DETAILS (PDP)
+    ========================================================== -->
+    <div id="screen-pdp" class="screen-view">
+      <div class="pdp-grid">
+        <div class="pdp-gallery">
+          [Main Product Zoom Viewport • 3:4 Aspect Ratio]
+        </div>
+
+        <div class="pdp-details">
+          <div>
+            <span class="badge badge-emerald" style="margin-bottom: 8px;">✓ Verified Merchant</span>
+            <h1 style="font-family: var(--font-display); font-size: 2.2rem; margin-bottom: 8px;">Aeterna Mulberry Silk Bomber</h1>
+            <p style="color: var(--ink-muted); font-size: 0.9rem; line-height: 1.5;">Hand-tailored from 100% 22-Momme mulberry silk. Features brushed gold hardware and breathable satin lining.</p>
+          </div>
+
+          <div class="price-cluster" style="padding: 16px; background: var(--bg-muted); border-radius: 12px;">
+            <span class="price-sale" style="font-size: 1.8rem;">₹2,450</span>
+            <span class="price-mrp" style="font-size: 1.1rem;">₹2,900</span>
+            <span class="badge badge-gold">15% SAVING</span>
+            <span style="font-size: 0.75rem; color: var(--ink-muted); margin-left: auto;">(Inclusive of 5% GST)</span>
+          </div>
+
+          <div>
+            <span class="metric-label" style="display: block; margin-bottom: 8px;">Select Size</span>
+            <div class="pill-group">
+              <button class="size-pill">XS</button>
+              <button class="size-pill active">S</button>
+              <button class="size-pill">M</button>
+              <button class="size-pill">L</button>
+              <button class="size-pill" style="opacity: 0.4; text-decoration: line-through;">XL</button>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 14px; margin-top: 10px;">
+            <button class="btn-gold" style="flex: 1; padding: 14px; font-size: 0.9rem; justify-content: center;">Add to Bag (₹2,450)</button>
+            <button class="btn-glass" style="flex: 1; padding: 14px; font-size: 0.9rem;">Instant Buy with UPI</button>
+          </div>
+
+          <div class="card" style="padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 0.75rem;">
+            <div><strong>🛡️ 7-Day Return Window:</strong> Hassle-free exchanges post delivery</div>
+            <div><strong>🚚 Pan-India Shipping:</strong> Dispatched in 24 hours via Delhivery</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         SCREEN 4: SELLER PAYOUTS & EARNINGS
+    ========================================================== -->
+    <div id="screen-seller-payouts" class="screen-view">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+        <div>
+          <h2 style="font-size: 1.5rem; font-weight: 800;">Seller Financials & Payouts</h2>
+          <p style="font-size: 0.8rem; color: var(--ink-muted);">Real-time tracking of orders in delivery, 7-day return cooling-off windows, and bank disbursements.</p>
+        </div>
+        <button class="btn-glass">Export Payouts CSV</button>
+      </div>
+
+      <div class="metric-grid-4">
+        <div class="metric-card">
+          <span class="metric-label">In Delivery (Transit)</span>
+          <span class="metric-value" style="color: #F59E0B;">₹14,500</span>
+          <span style="font-size: 0.7rem; color: var(--ink-muted);">6 orders currently in transit</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">7-Day Return Window</span>
+          <span class="metric-value" style="color: var(--accent-indigo);">₹28,900</span>
+          <span style="font-size: 0.7rem; color: var(--ink-muted);">Protected during return window</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Ready for Next Payout</span>
+          <span class="metric-value" style="color: var(--accent-gold);">₹62,450</span>
+          <span style="font-size: 0.7rem; color: var(--ink-muted);">Cleared funds for bank transfer</span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">Paid to Bank</span>
+          <span class="metric-value" style="color: var(--accent-emerald);">₹1,84,200</span>
+          <span style="font-size: 0.7rem; color: var(--ink-muted);">Disbursed directly via NEFT</span>
+        </div>
+      </div>
+
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>SubOrder #</th>
+              <th>Gross Sale</th>
+              <th>LyZov Fee</th>
+              <th>GST & TCS</th>
+              <th>Net Payout</th>
+              <th>Status</th>
+              <th>Bank UTR / Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>SO-8921-A</strong></td>
+              <td>₹2,900.00</td>
+              <td>-₹290.00</td>
+              <td>-₹55.10</td>
+              <td style="font-weight: 800; color: var(--accent-emerald);">₹2,554.90</td>
+              <td><span class="badge badge-emerald">Paid to Bank</span></td>
+              <td><span style="font-family: var(--font-mono); font-size: 0.75rem;">UTR-HDFC-99210</span></td>
+            </tr>
+            <tr>
+              <td><strong>SO-8924-B</strong></td>
+              <td>₹4,200.00</td>
+              <td>-₹420.00</td>
+              <td>-₹79.80</td>
+              <td style="font-weight: 800; color: var(--accent-emerald);">₹3,700.20</td>
+              <td><span class="badge badge-indigo">7-Day Window (3d left)</span></td>
+              <td><span style="color: var(--ink-muted);">Scheduled Next Batch</span></td>
+            </tr>
+            <tr>
+              <td><strong>SO-8929-C</strong></td>
+              <td>₹6,800.00</td>
+              <td>-₹680.00</td>
+              <td>-₹129.20</td>
+              <td style="font-weight: 800; color: var(--accent-emerald);">₹5,990.80</td>
+              <td><span class="badge badge-amber">In Delivery</span></td>
+              <td><span style="color: var(--ink-muted);">In Courier Transit</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         SCREEN 5: SUPER ADMIN CONSOLIDATED 1-CLICK PAYOUTS
+    ========================================================== -->
+    <div id="screen-superadmin-payouts" class="screen-view">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+        <div>
+          <h2 style="font-size: 1.5rem; font-weight: 800;">Marketplace Consolidated Payouts (Zero Manual Math)</h2>
+          <p style="font-size: 0.8rem; color: var(--ink-muted);">Batch 1,000+ orders into 1 single bank transfer per seller with 1 UTR reference.</p>
+        </div>
+        <div class="section-pills">
+          <button class="section-pill active">⚡ Weekly Payouts</button>
+          <button class="section-pill">🎯 All Cleared Balances</button>
+          <button class="section-pill">📅 Monthly Batches</button>
+        </div>
+      </div>
+
+      <div class="settlement-card">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h3 style="font-size: 1.1rem; font-weight: 800;">Merchant: Sartorial House Luxury</h3>
+            <span class="badge badge-gold">42 Cleared Orders • Passed 7-Day Window</span>
+          </div>
+          <button class="btn-gold" style="background: var(--accent-emerald); color: white;">Confirm 1-Click Payout (₹1,09,244)</button>
+        </div>
+
+        <div class="calc-box">
+          <div><span>Total Gross Order Sales:</span> <strong style="float: right;">₹1,24,000.00</strong></div>
+          <div><span>LyZov Platform Fee (10%):</span> <strong style="float: right; color: var(--accent-rose);">-₹12,400.00</strong></div>
+          <div><span>GST on Fee (18%):</span> <strong style="float: right; color: var(--accent-rose);">-₹2,232.00</strong></div>
+          <div><span>TCS on Sales (1%):</span> <strong style="float: right; color: var(--accent-rose);">-₹124.00</strong></div>
+          <div class="net-banner">
+            <div>
+              <span style="font-size: 0.7rem; font-weight: 800; text-transform: uppercase;">Single Net Bank Transfer:</span>
+              <div style="font-size: 0.75rem; opacity: 0.8;">Zero manual math • Settles all 42 orders</div>
+            </div>
+            <span class="amount">₹1,09,244.00</span>
+          </div>
+        </div>
+
+        <div class="card" style="padding: 16px;">
+          <h4 style="font-size: 0.8rem; font-weight: 700; margin-bottom: 8px;">Order Manifest Audit Preview (42 Orders Included)</h4>
+          <div style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--ink-muted);">
+            • SubOrder #SO-9821 • Delivered 18 Oct • Net: ₹2,450.00<br>
+            • SubOrder #SO-9825 • Delivered 19 Oct • Net: ₹3,120.00<br>
+            • SubOrder #SO-9831 • Delivered 19 Oct • Net: ₹1,850.00<br>
+            <em>...and 39 other verified delivered orders</em>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    const screens = {
+      storefront: [
+        { id: "screen-home", label: "Homepage & Editorial Hero" },
+        { id: "screen-shop", label: "Catalog & Facet Filters" },
+        { id: "screen-pdp", label: "Product Details & Variants (PDP)" }
+      ],
+      seller: [
+        { id: "screen-seller-payouts", label: "Seller Financials & Payouts" }
+      ],
+      superadmin: [
+        { id: "screen-superadmin-payouts", label: "1-Click Consolidated Batches" }
+      ],
+      customer: [
+        { id: "screen-home", label: "Customer Orders & Returns" }
+      ]
+    };
+
+    let currentSection = "storefront";
+
+    function switchSection(section) {
+      currentSection = section;
+      document.querySelectorAll(".section-pill").forEach(p => p.classList.remove("active"));
+      event.target.classList.add("active");
+      
+      const dropdown = document.getElementById("screenDropdown");
+      dropdown.innerHTML = "";
+      screens[section].forEach(s => {
+        const opt = document.createElement("option");
+        opt.value = s.id;
+        opt.textContent = s.label;
+        dropdown.appendChild(opt);
+      });
+
+      switchScreen(screens[section][0].id);
+    }
+
+    function switchScreen(screenId) {
+      document.querySelectorAll(".screen-view").forEach(v => v.classList.remove("active"));
+      const target = document.getElementById(screenId);
+      if (target) target.classList.add("active");
+      document.getElementById("screenDropdown").value = screenId;
+    }
+
+    function toggleTheme() {
+      const body = document.body;
+      const current = body.getAttribute("data-theme");
+      const next = current === "dark" ? "light" : "dark";
+      body.setAttribute("data-theme", next);
+      
+      document.getElementById("themeIcon").textContent = next === "dark" ? "☀️" : "🌙";
+      document.getElementById("themeLabel").textContent = next === "dark" ? "Light Mode" : "Dark Mode";
+    }
+
+    // Initialize dropdown
+    switchSection("storefront");
+  </script>
+</body>
+</html>
