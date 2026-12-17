@@ -54,7 +54,7 @@ const parseGstRate = (rateStr) => {
 };
 
 const FREE_SHIPPING_THRESHOLD = 999;
-const FLAT_SHIPPING_RATE = 49;
+const FLAT_SHIPPING_RATE = Number(import.meta.env.VITE_FLAT_SHIPPING_RATE) || 99;
 
 const CheckoutPage = () => {
   const dispatch = useDispatch();
@@ -70,6 +70,13 @@ const CheckoutPage = () => {
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [pincodeCheck, setPincodeCheck] = useState("");
   const [pincodeStatus, setPincodeStatus] = useState(null); // { loading, valid, message }
+  const [addressPinCheck, setAddressPinCheck] = useState({
+    loading: false,
+    serviceable: true,
+    codAvailable: true,
+    message: "",
+    pincode: "",
+  });
   const prevStepRef = useRef(step);
 
   const {
@@ -132,6 +139,48 @@ const CheckoutPage = () => {
     return savedAddresses.find((a) => a._id === selectedAddressId);
   };
 
+  useEffect(() => {
+    if (showNewAddressForm) return;
+    const addr = savedAddresses.find((a) => a._id === selectedAddressId);
+    const pin = String(addr?.postalCode || "").trim();
+    if (!/^[1-9][0-9]{5}$/.test(pin)) return;
+
+    let cancelled = false;
+    setAddressPinCheck((prev) => ({ ...prev, loading: true, pincode: pin }));
+    checkPincode(pin)
+      .then((res) => {
+        if (cancelled) return;
+        const info = res?.data;
+        const serviceable = info ? Boolean(info.serviceable) : true;
+        const codAvailable = info?.codAvailable !== undefined ? Boolean(info.codAvailable) : true;
+        setAddressPinCheck({
+          loading: false,
+          serviceable,
+          codAvailable,
+          message: info?.message || "",
+          pincode: pin,
+        });
+        if (!codAvailable && selectedPaymentMethod === "cod") {
+          setSelectedPaymentMethod("razorpay");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAddressPinCheck({
+            loading: false,
+            serviceable: true,
+            codAvailable: true,
+            message: "",
+            pincode: pin,
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAddressId, savedAddresses, showNewAddressForm]);
+
   const proceedToPayment = async (formData) => {
     if (isAdminOrSeller) {
       toast.error(
@@ -158,6 +207,39 @@ const CheckoutPage = () => {
     if (!shippingAddress) {
       toast.error("Please select or add a shipping address");
       return;
+    }
+
+    const pin = String(shippingAddress.postalCode || "").trim();
+    if (/^[1-9][0-9]{5}$/.test(pin)) {
+      try {
+        const pinRes = await checkPincode(pin);
+        const info = pinRes?.data;
+        if (info && info.serviceable === false) {
+          setAddressPinCheck({
+            loading: false,
+            serviceable: false,
+            codAvailable: false,
+            message: info.message || `Delivery unavailable to pincode ${pin}`,
+            pincode: pin,
+          });
+          toast.error(info.message || `Pincode ${pin} is currently not serviceable`);
+          return;
+        }
+        const codOk = info?.codAvailable !== undefined ? Boolean(info.codAvailable) : true;
+        setAddressPinCheck({
+          loading: false,
+          serviceable: true,
+          codAvailable: codOk,
+          message: info?.message || "",
+          pincode: pin,
+        });
+        if (!codOk && selectedPaymentMethod === "cod") {
+          setSelectedPaymentMethod("razorpay");
+          toast.info("Cash on Delivery is unavailable for this pincode — switched to Online Payment.");
+        }
+      } catch {
+        // Non-blocking fallback if check fails transiently
+      }
     }
 
     setStep("payment");
@@ -326,37 +408,31 @@ const CheckoutPage = () => {
   };
 
   const handleVerifyPincode = async () => {
-    if (!pincodeCheck || pincodeCheck.length < 6) {
+    const cleanPin = pincodeCheck.trim();
+    if (!cleanPin || !/^[1-9][0-9]{5}$/.test(cleanPin)) {
       toast.error("Please enter a valid 6-digit pincode");
       return;
     }
     setPincodeStatus({ loading: true, valid: null, message: "" });
     try {
-      /*
-      // Delhivery API pincode check paused
-      const res = await checkPincode(pincodeCheck);
-      if (res.data?.data?.delivery_codes?.length > 0) {
-        const info = res.data.data.delivery_codes[0].postal_code;
-        if (info.is_odd === "Y") {
-          setPincodeStatus({ loading: false, valid: true, message: "Delivery available!" });
-          toast.success("Delivery available to this pincode!");
-        } else {
-          setPincodeStatus({ loading: false, valid: false, message: "Pincode is unserviceable." });
-          toast.error("Pincode is currently unserviceable.");
-        }
-      } else {
-        setPincodeStatus({ loading: false, valid: false, message: "Invalid pincode." });
-      }
-      */
-      const isValid = /^[1-9][0-9]{5}$/.test(pincodeCheck.trim());
-      if (isValid) {
-        setPincodeStatus({ loading: false, valid: true, message: "Standard delivery available (7-10 business days)" });
+      const res = await checkPincode(cleanPin);
+      const info = res?.data;
+      if (info?.serviceable) {
+        setPincodeStatus({
+          loading: false,
+          valid: true,
+          message: info.message || "Delivery available to this pincode!",
+        });
         toast.success("Delivery available to this pincode!");
       } else {
-        setPincodeStatus({ loading: false, valid: false, message: "Invalid 6-digit postal code." });
-        toast.error("Please enter a valid 6-digit postal code.");
+        setPincodeStatus({
+          loading: false,
+          valid: false,
+          message: info?.message || "Pincode is currently unserviceable.",
+        });
+        toast.error(info?.message || "Pincode is currently unserviceable.");
       }
-    } catch (err) {
+    } catch {
       setPincodeStatus({ loading: false, valid: false, message: "Error verifying pincode." });
       toast.error("Could not verify pincode serviceability.");
     }
@@ -453,14 +529,14 @@ const CheckoutPage = () => {
         <div>
           {step === "address" ? (
             <div className="card-surface p-4 sm:p-8">
-              {/* PINCODE CHECK — commented out for now, re-enable when Delhivery API is ready
+              {/* Shiprocket Delivery Serviceability Check */}
               <div style={{ marginBottom: "2rem", paddingBottom: "1.5rem", borderBottom: "1px solid var(--border)" }}>
                 <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: "0.75rem", color: "var(--ink)" }}>Check Delivery Serviceability</h3>
                 <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <Input 
-                    placeholder="Enter 6-digit Pincode" 
-                    value={pincodeCheck} 
-                    onChange={(e) => setPincodeCheck(e.target.value)} 
+                  <Input
+                    placeholder="Enter 6-digit Pincode"
+                    value={pincodeCheck}
+                    onChange={(e) => setPincodeCheck(e.target.value.replace(/\D/g, ""))}
                     maxLength={6}
                     style={{ flex: 1 }}
                   />
@@ -474,8 +550,26 @@ const CheckoutPage = () => {
                   </p>
                 )}
               </div>
-              */}
 
+
+              {!showNewAddressForm && addressPinCheck.pincode && (addressPinCheck.loading || addressPinCheck.message) && (
+                <div
+                  style={{
+                    marginBottom: "1rem",
+                    padding: "0.75rem 1rem",
+                    borderRadius: "0.75rem",
+                    border: `1px solid ${addressPinCheck.serviceable ? "var(--border)" : "var(--error)"}`,
+                    backgroundColor: "var(--bg-subtle)",
+                    fontSize: "0.8125rem",
+                    color: addressPinCheck.serviceable ? "var(--green)" : "var(--error)",
+                    fontWeight: 600,
+                  }}
+                >
+                  {addressPinCheck.loading
+                    ? `Checking delivery serviceability for ${addressPinCheck.pincode}...`
+                    : `${addressPinCheck.pincode}: ${addressPinCheck.message}`}
+                </div>
+              )}
 
               <h2 style={{ fontSize: "1.125rem", fontWeight: 800, color: "var(--ink)", marginBottom: "1.25rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <MapPin size={18} style={{ color: "var(--accent)" }} /> Select Delivery Address
@@ -633,7 +727,13 @@ const CheckoutPage = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-6">
                 {/* Cash on Delivery Option */}
                 <div
-                  onClick={() => handleSelectPaymentMethod("cod")}
+                  onClick={() => {
+                    if (addressPinCheck.codAvailable === false) {
+                      toast.info("Cash on Delivery is unavailable for this pincode. Please pay online.");
+                      return;
+                    }
+                    handleSelectPaymentMethod("cod");
+                  }}
                   style={{
                     display: "flex",
                     alignItems: "flex-start",
@@ -642,7 +742,8 @@ const CheckoutPage = () => {
                     borderRadius: "0.75rem",
                     border: `1.5px solid ${selectedPaymentMethod === "cod" ? "var(--accent)" : "var(--border)"}`,
                     backgroundColor: selectedPaymentMethod === "cod" ? "var(--accent-bg)" : "var(--surface)",
-                    cursor: "pointer",
+                    cursor: addressPinCheck.codAvailable === false ? "not-allowed" : "pointer",
+                    opacity: addressPinCheck.codAvailable === false ? 0.6 : 1,
                     transition: "all 0.18s",
                   }}
                 >
@@ -650,18 +751,19 @@ const CheckoutPage = () => {
                     type="radio"
                     name="paymentMethod"
                     checked={selectedPaymentMethod === "cod"}
+                    disabled={addressPinCheck.codAvailable === false}
                     onChange={() => handleSelectPaymentMethod("cod")}
                     style={{ marginTop: "0.25rem", accentColor: "var(--accent)" }}
                   />
                   <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
                       <Banknote size={16} style={{ color: "var(--green)" }} />
                       <span style={{ fontWeight: 700, fontSize: "0.875rem", color: "var(--ink)" }}>Cash on Delivery</span>
                       <span
                         style={{
                           fontSize: "0.625rem",
                           fontWeight: 700,
-                          backgroundColor: "var(--green)",
+                          backgroundColor: addressPinCheck.codAvailable === false ? "var(--error)" : "var(--green)",
                           color: "#ffffff",
                           padding: "0.1rem 0.4rem",
                           borderRadius: "9999px",
@@ -669,7 +771,7 @@ const CheckoutPage = () => {
                           letterSpacing: "0.03em",
                         }}
                       >
-                        Available
+                        {addressPinCheck.codAvailable === false ? "Prepaid Only for Pincode" : "Available"}
                       </span>
                     </div>
                     <p style={{ fontSize: "0.75rem", color: "var(--ink-muted)", marginTop: "0.25rem", lineHeight: 1.4 }}>

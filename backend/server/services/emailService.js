@@ -51,21 +51,44 @@ class EmailService {
     }
   }
 
+  hasHttpApiConfigured() {
+    return Boolean(
+      process.env.RESEND_API_KEY?.trim() ||
+        process.env.BREVO_API_KEY?.trim() ||
+        process.env.SENDGRID_API_KEY?.trim()
+    );
+  }
+
   isConfigured() {
-    return Boolean(this.transporter && process.env.SMTP_USER && process.env.SMTP_PASS);
+    return Boolean(
+      (this.transporter && process.env.SMTP_USER && process.env.SMTP_PASS) ||
+        this.hasHttpApiConfigured()
+    );
   }
 
   async verifyConnection() {
     if (!this.isConfigured()) {
       return {
         configured: false,
-        message: "SMTP is not configured. Running in simulated development mode.",
+        message: "SMTP and HTTP Email APIs are not configured. Running in simulated development mode.",
+      };
+    }
+    if (!this.transporter && this.hasHttpApiConfigured()) {
+      return {
+        configured: true,
+        message: "HTTP Email API (Resend/Brevo/SendGrid) is configured and ready.",
       };
     }
     try {
       await this.transporter.verify();
       return { configured: true, message: "Gmail SMTP connected and verified successfully." };
     } catch (err) {
+      if (this.hasHttpApiConfigured()) {
+        return {
+          configured: true,
+          message: `SMTP verification failed (${err.message}), but HTTP Email API fallback is configured.`,
+        };
+      }
       return { configured: false, message: `SMTP verification failed: ${err.message}` };
     }
   }
@@ -75,9 +98,10 @@ class EmailService {
    */
   async dispatch({ to, recipientName = "", template, subject, html, text, relatedUser = null, relatedOrder = null, metadata = {} }) {
     const fromAddress = process.env.SMTP_FROM || `LyZov <${process.env.SMTP_USER || "no-reply@lyzov.com"}>`;
+    const hasHttpApi = this.hasHttpApiConfigured();
 
-    // 1. Simulated mode if transporter is not configured or in dev without credentials
-    if (!this.transporter) {
+    // 1. Simulated mode only when neither SMTP transporter nor HTTP API provider is configured
+    if (!this.transporter && !hasHttpApi) {
       console.log("\n==================== [SIMULATED EMAIL DISPATCH] ====================");
       console.log(`Template: ${template}`);
       console.log(`To:       ${recipientName ? `${recipientName} <${to}>` : to}`);
@@ -112,13 +136,16 @@ class EmailService {
       let info = null;
       let provider = "smtp";
 
-      // Try HTTP API first if RESEND_API_KEY or BREVO_API_KEY is defined (bypasses cloud SMTP blocks)
-      const httpResult = await this.sendViaHttpApi({ to, recipientName, subject, html, text });
+      // Try HTTP API first if RESEND_API_KEY, BREVO_API_KEY, or SENDGRID_API_KEY is defined (bypasses cloud SMTP blocks)
+      const httpResult = hasHttpApi
+        ? await this.sendViaHttpApi({ to, recipientName, subject, html, text })
+        : null;
       if (httpResult?.success) {
         info = { messageId: httpResult.messageId };
         provider = httpResult.provider;
-      } else {
-        // Fallback to direct SMTP socket send
+      } else if (this.transporter) {
+        // Fallback to direct SMTP socket send (always clear 30s timeout so serverless/CLI processes exit cleanly)
+        let timeoutId;
         const sendPromise = this.transporter.sendMail({
           from: fromAddress,
           to,
@@ -127,11 +154,21 @@ class EmailService {
           html,
         });
 
-        const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("SMTP server response timed out (30s limit reached)")), 30000)
-        );
+        const timeoutPromise = new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error("SMTP server response timed out (30s limit reached)")),
+            30000
+          );
+          if (typeof timeoutId.unref === "function") timeoutId.unref();
+        });
 
-        info = await Promise.race([sendPromise, timeoutPromise]);
+        try {
+          info = await Promise.race([sendPromise, timeoutPromise]);
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      } else {
+        throw new Error("HTTP Email API delivery failed and no SMTP transporter is configured");
       }
 
       try {

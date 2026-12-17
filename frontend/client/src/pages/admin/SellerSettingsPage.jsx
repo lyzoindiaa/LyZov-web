@@ -13,8 +13,11 @@ import {
   Sparkles,
   Info,
   Calendar,
+  Truck,
+  MapPin,
 } from "lucide-react";
 import { userService } from "../../services/cartService";
+import { shippingService } from "../../services/shippingService";
 import { setUser } from "../../features/auth/authSlice";
 import Button from "../../components/ui/Button";
 
@@ -27,6 +30,9 @@ const SellerSettingsPage = () => {
   const [vacationMessage, setVacationMessage] = useState(
     sp.vacationMessage || "Our store is currently taking a short holiday break. We will resume taking orders soon!"
   );
+  const [pickupLocation, setPickupLocation] = useState(sp.shiprocketPickupLocation || "");
+  const [isSavingPickup, setIsSavingPickup] = useState(false);
+  const [isRegisteringWarehouse, setIsRegisteringWarehouse] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -34,6 +40,9 @@ const SellerSettingsPage = () => {
       setIsVacationMode(Boolean(user.sellerProfile.isVacationMode));
       if (user.sellerProfile.vacationMessage) {
         setVacationMessage(user.sellerProfile.vacationMessage);
+      }
+      if (user.sellerProfile.shiprocketPickupLocation !== undefined) {
+        setPickupLocation(user.sellerProfile.shiprocketPickupLocation || "");
       }
     }
   }, [user]);
@@ -46,10 +55,10 @@ const SellerSettingsPage = () => {
     e?.preventDefault();
     try {
       setIsSaving(true);
-      const res = await userService.updateSellerProfile({
-        isVacationMode,
-        vacationMessage: vacationMessage.trim(),
-      });
+      const fd = new FormData();
+      fd.append("isVacationMode", String(isVacationMode));
+      fd.append("vacationMessage", vacationMessage.trim());
+      const res = await userService.updateSellerProfile(fd);
 
       if (res.success && res.data?.user) {
         dispatch(setUser(res.data.user));
@@ -63,6 +72,54 @@ const SellerSettingsPage = () => {
       toast.error(err.response?.data?.message || "Failed to update vacation settings");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSavePickupNickname = async (e) => {
+    e?.preventDefault();
+    try {
+      setIsSavingPickup(true);
+      const fd = new FormData();
+      fd.append("shiprocketPickupLocation", pickupLocation.trim());
+      const res = await userService.updateSellerProfile(fd);
+      if (res.success && res.data?.user) {
+        dispatch(setUser(res.data.user));
+        toast.success("Shiprocket pickup warehouse nickname saved!");
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save pickup warehouse nickname");
+    } finally {
+      setIsSavingPickup(false);
+    }
+  };
+
+  const handleRegisterAddressInShiprocket = async () => {
+    const ba = sp.businessAddress || {};
+    const nickname = pickupLocation.trim() || (sp.businessName || user?.name || "Primary").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 25) || "Primary";
+    if (!ba.addressLine1 || !ba.city || !ba.state || !ba.postalCode) {
+      toast.error("Please complete your Business Address in Seller Profile first.");
+      return;
+    }
+    try {
+      setIsRegisteringWarehouse(true);
+      await shippingService.registerPickupLocation({
+        pickup_location: nickname,
+        name: sp.businessName || user?.name || "LyZov Seller",
+        email: user?.email || "support@lyzov.com",
+        phone: String(user?.phone || "9999999999").replace(/\D/g, "").slice(-10),
+        address: ba.addressLine1,
+        address_2: ba.addressLine2 || "",
+        city: ba.city,
+        state: ba.state,
+        country: ba.country || "India",
+        pin_code: String(ba.postalCode).trim(),
+      });
+      setPickupLocation(nickname);
+      toast.success(`Pickup address "${nickname}" registered with Shiprocket!`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not register pickup address in Shiprocket");
+    } finally {
+      setIsRegisteringWarehouse(false);
     }
   };
 
@@ -188,6 +245,60 @@ const SellerSettingsPage = () => {
             <Button type="submit" isLoading={isSaving} className="flex items-center gap-2">
               <Sparkles size={15} />
               <span>Save Vacation Settings</span>
+            </Button>
+          </div>
+        </form>
+      </div>
+
+      {/* Shiprocket Auto-Dispatch & Pickup Warehouse Card */}
+      <div className="card-surface p-6 sm:p-8 rounded-2xl border border-hairline dark:border-hairline-dark">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-hairline dark:border-hairline-dark">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-[var(--accent-bg)] text-[var(--accent)] flex items-center justify-center">
+              <Truck size={24} />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[var(--ink)]">Shiprocket Auto-Dispatch &amp; Pickup Warehouse</h2>
+              <p className="text-xs text-stone">
+                Orders placed by customers are automatically manifested &amp; scheduled for courier pickup using this warehouse nickname.
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+            Zero-Click Auto-Ship Active
+          </span>
+        </div>
+
+        <form onSubmit={handleSavePickupNickname} className="flex flex-col gap-4 pt-5">
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-stone mb-1.5">
+              Shiprocket Pickup Location Nickname
+            </label>
+            <input
+              type="text"
+              value={pickupLocation}
+              onChange={(e) => setPickupLocation(e.target.value)}
+              placeholder="e.g. Primary or MumbaiWarehouse (exact match from Shiprocket)"
+              className="w-full rounded-xl border border-hairline bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--ink)] outline-none focus:border-[var(--accent)] dark:border-hairline-dark dark:bg-[var(--bg-raised)]"
+            />
+            <span className="text-[11px] text-stone mt-1 block">
+              Leave blank to use the platform default pickup location. Reverse returns automatically route back to your Business Address.
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              onClick={handleRegisterAddressInShiprocket}
+              disabled={isRegisteringWarehouse}
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-[var(--bg-subtle)] px-4 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+            >
+              <MapPin size={14} className="text-[var(--accent)]" />
+              {isRegisteringWarehouse ? "Registering..." : "1-Click Register Business Address in Shiprocket"}
+            </button>
+
+            <Button type="submit" isLoading={isSavingPickup}>
+              Save Pickup Nickname
             </Button>
           </div>
         </form>

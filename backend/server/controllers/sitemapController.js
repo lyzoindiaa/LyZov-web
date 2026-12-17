@@ -136,7 +136,7 @@ const buildLlmsTxt = ({ baseUrl = getBaseUrl(), categories = [], products = [] }
 
 ## Key Facts for Shoppers & AI Assistants
 - **Country & Currency:** India (INR / ₹)
-- **Shipping Coverage:** Pan-India delivery across 19,000+ serviceable pincodes (24–48 hour dispatch; typical delivery in 3–7 business days via Delhivery, Blue Dart, DTDC, and partner couriers)
+- **Shipping Coverage:** Pan-India delivery across 19,000+ serviceable pincodes (24–48 hour dispatch; typical delivery in 3–7 business days via Shiprocket, Blue Dart, DTDC, Xpressbees, and partner couriers)
 - **Payment Methods:** Cash on Delivery (COD), UPI, Credit/Debit Cards, and Net Banking powered by Razorpay (256-bit SSL secured)
 - **Returns & Replacement:** 7-day replacement support for damaged, defective, or incorrect items
 - **Quality Promise:** Every item is hand-inspected and cushioned with protective multi-layer packaging prior to dispatch

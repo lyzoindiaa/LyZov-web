@@ -541,6 +541,14 @@ const afterOrderPlaced = async ({ user, order }) => {
     }).catch(() => {});
   }
 
+  // Automatic zero-click Shiprocket fulfillment (non-blocking — never fails an already-placed order)
+  try {
+    const { autoFulfillPlacedOrder } = require("../controllers/shippingController");
+    await autoFulfillPlacedOrder(order, user);
+  } catch (autoShipErr) {
+    console.error("[Checkout] Auto-ship dispatch warning:", autoShipErr.message);
+  }
+
   // Await email dispatch via Promise.allSettled so serverless runtimes (Vercel) do not freeze before sockets finish
   await Promise.allSettled([
     emailService.sendOrderConfirmation({ order, user }).catch((err) =>

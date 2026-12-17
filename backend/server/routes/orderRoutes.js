@@ -9,6 +9,8 @@ const {
   adminCancelOrder,
   returnRequest,
   approveReturn,
+  rejectReturn,
+  completeReturnRefund,
   processExchange,
   getAllOrders,
   updateOrderStatus,
@@ -77,6 +79,8 @@ router.post(
 // Admin & Seller order management routes
 router.post("/:id/admin-cancel", authorize("seller"), adminCancelOrder);
 router.post("/:id/approve-return", authorize("seller"), approveReturn);
+router.post("/:id/reject-return", authorize("seller"), rejectReturn);
+router.post("/:id/complete-return-refund", authorize("seller"), completeReturnRefund);
 router.post("/:id/process-exchange", authorize("seller"), processExchange);
 router.put(
   "/:id/status",

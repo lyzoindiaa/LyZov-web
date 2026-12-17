@@ -15,6 +15,18 @@ const siteSettingsSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
     },
+    shiprocketAuth: {
+      encryptedToken: {
+        type: String,
+        default: "",
+        select: false,
+      },
+      expiresAt: {
+        type: Date,
+        default: null,
+        select: false,
+      },
+    },
   },
   {
     timestamps: true,

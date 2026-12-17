@@ -82,7 +82,7 @@ export const policiesData = [
           "We do not sell, trade, or monetize your personal information. We only share relevant data with vetted, trusted partners under strict confidentiality agreements:",
         ],
         listItems: [
-          "Logistics & Courier Partners: National shipping carriers (e.g., Blue Dart, Delhivery, DTDC) to deliver your packages to your doorstep.",
+          "Logistics & Courier Partners: National shipping carriers (e.g., Blue Dart, DTDC, Xpressbees, and Shiprocket partners) to deliver your packages to your doorstep.",
           "Payment Processing Gateways: Certified payment intermediaries ensuring encrypted and authenticated transactions.",
           "Cloud & Infrastructure Providers: Secure enterprise servers and database hosting compliant with modern data protection standards.",
           "Legal & Statutory Authorities: When mandated by applicable Indian law, court order, or governmental regulation to protect the rights and safety of LyZov and our users.",
@@ -421,7 +421,7 @@ export const policiesData = [
         id: "serviceable-areas",
         heading: "1. Serviceable Areas & Pincodes",
         paragraphs: [
-          "LyZov partners with leading national courier agencies (including Blue Dart, Delhivery, DTDC, and Xpressbees) to deliver packages safely across 19,000+ pin codes in India.",
+          "LyZov partners with leading national courier agencies (including Blue Dart, DTDC, Xpressbees, and Shiprocket carrier partners) to deliver packages safely across 19,000+ pin codes in India.",
           "During checkout, our address validator verifies pincode serviceability to guarantee dependable doorstep delivery.",
         ],
       },

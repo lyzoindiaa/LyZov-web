@@ -1,11 +1,11 @@
 /**
- * Manual courier platforms — seller ships outside the app, then enters AWB + link here.
+ * Supported courier & aggregator platforms for automated (Shiprocket) and manual tracking.
  */
 const SHIPPING_PLATFORMS = [
   {
-    id: "delhivery",
-    label: "Delhivery",
-    trackingUrlTemplate: "https://www.delhivery.com/track/package/{awb}",
+    id: "shiprocket",
+    label: "Shiprocket",
+    trackingUrlTemplate: "https://shiprocket.co/tracking/{awb}",
   },
   {
     id: "bluedart",
@@ -18,9 +18,15 @@ const SHIPPING_PLATFORMS = [
     trackingUrlTemplate: "https://www.dtdc.in/tracking.asp?strCnno={awb}",
   },
   {
+    id: "xpressbees",
+    label: "Xpressbees",
+    trackingUrlTemplate: "https://www.xpressbees.com/shipment/tracking?awbNo={awb}",
+  },
+  {
     id: "indiapost",
     label: "India Post",
-    trackingUrlTemplate: "https://www.indiapost.gov.in/_layouts/15/DOP.Portal.Tracking/TrackConsignment.aspx?consignment={awb}",
+    trackingUrlTemplate:
+      "https://www.indiapost.gov.in/_layouts/15/DOP.Portal.Tracking/TrackConsignment.aspx?consignment={awb}",
   },
   {
     id: "ekart",

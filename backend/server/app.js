@@ -67,8 +67,8 @@ app.use(
                 "https://lumberjack.razorpay.com",
                 "https://accounts.google.com",
                 "https://res.cloudinary.com",
-                "https://staging-express.delhivery.com",
-                "https://track.delhivery.com",
+                "https://apiv2.shiprocket.in",
+                "https://shiprocket.co",
                 "https://*.vercel.app",
               ],
               frameSrc: [

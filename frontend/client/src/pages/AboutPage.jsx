@@ -23,7 +23,7 @@ const PILLARS = [
   {
     icon: Truck,
     title: "Tracked Pan-India Delivery",
-    desc: "We deliver across 19,000+ Indian pincodes through reliable courier partners including Delhivery, Blue Dart, and DTDC, with live order tracking from dispatch to doorstep.",
+    desc: "We deliver across 19,000+ Indian pincodes through reliable courier partners including Shiprocket, Blue Dart, DTDC, and Xpressbees, with live order tracking from dispatch to doorstep.",
   },
   {
     icon: CreditCard,

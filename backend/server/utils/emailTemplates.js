@@ -604,27 +604,64 @@ const shipmentTrackingTemplate = ({
 // 8. Order Cancellation & Refund Notice
 const orderCancelledTemplate = ({ order, user, reason }) => {
   const clientUrl = process.env.CLIENT_URL || "https://lyzov.com";
-  const recipientName = order.shippingAddress?.fullName || user?.name || "Store";
+  const esc = (v) =>
+    String(v ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const rawName = order.shippingAddress?.fullName || user?.name || "Customer";
+  const rawReason = reason || order.cancelReason || "Cancelled upon request";
+  const recipientName = esc(rawName);
+  const safeReason = esc(rawReason);
+  const safeOrderNumber = esc(order.orderNumber);
+
+  const latestRefund =
+    Array.isArray(order.payment?.refunds) && order.payment.refunds.length > 0
+      ? order.payment.refunds[order.payment.refunds.length - 1]
+      : null;
+  const orderTotal = Number(order.totalPrice) || 0;
+  const isRefunded =
+    (order.paymentStatus === "refunded" || order.orderStatus === "refunded") && orderTotal > 0;
+  const isRefundPending = order.paymentStatus === "refund_pending" && orderTotal > 0;
+
+  const refundHtml = isRefunded
+    ? `<p style="margin: 8px 0 0; font-size: 13px; color: #065F46;">
+        A full refund of <strong>${formatPrice(
+          latestRefund?.amount ? latestRefund.amount / 100 : orderTotal
+        )}</strong> has been initiated${
+        latestRefund?.refundId ? ` (Ref: <strong>${esc(latestRefund.refundId)}</strong>)` : ""
+      } and will credit to your original payment method in 5-7 business days.
+      </p>`
+    : isRefundPending
+    ? `<p style="margin: 8px 0 0; font-size: 13px; color: #92400E;">
+        Your refund of <strong>${formatPrice(orderTotal)}</strong> is currently pending processing by our payments team.
+      </p>`
+    : "";
+
+  const refundText = isRefunded
+    ? `\nA full refund of ${formatPrice(
+        latestRefund?.amount ? latestRefund.amount / 100 : orderTotal
+      )} has been initiated${latestRefund?.refundId ? ` (Ref: ${latestRefund.refundId})` : ""}.`
+    : isRefundPending
+    ? `\nYour refund of ${formatPrice(orderTotal)} is currently pending processing by our payments team.`
+    : "";
 
   const content = `
     <h2 style="margin: 0 0 12px; font-size: 22px; color: #DC2626; font-weight: 700;">
-      Order Cancelled
+      ${isRefunded ? "Order Cancelled &amp; Refund Initiated" : "Order Cancelled"}
     </h2>
     <p style="margin: 0 0 20px; font-size: 15px; color: ${textMuted}; line-height: 1.6;">
-      Hello ${recipientName}, your order <strong>#${order.orderNumber}</strong> has been cancelled.
+      Hello ${recipientName}, your order <strong>#${safeOrderNumber}</strong> has been cancelled.
     </p>
 
     <div style="background-color: #FEF2F2; border-left: 4px solid #DC2626; padding: 16px; margin-bottom: 24px; border-radius: 4px;">
       <p style="margin: 0; font-size: 14px; color: #991B1B;">
-        <strong>Reason:</strong> ${reason || order.cancelReason || "Cancelled upon request"}
+        <strong>Reason:</strong> ${safeReason}
       </p>
-      ${
-        order.isPaid
-          ? `<p style="margin: 8px 0 0; font-size: 13px; color: #B91C1C;">
-              A full refund of <strong>${formatPrice(order.totalPrice)}</strong> has been initiated and will credit to your original payment method in 5-7 business days.
-            </p>`
-          : ""
-      }
+      ${refundHtml}
     </div>
 
     <p style="font-size: 14px; color: ${textMuted};">
@@ -633,11 +670,13 @@ const orderCancelledTemplate = ({ order, user, reason }) => {
   `;
 
   return {
-    subject: `Order Cancelled: #${order.orderNumber}`,
-    text: `Hello ${recipientName},\n\nYour order #${order.orderNumber} has been cancelled. Reason: ${reason || "Cancelled"}.\nIf paid, a refund has been initiated.`,
+    subject: isRefunded
+      ? `Order Cancelled & Refund Initiated: #${order.orderNumber}`
+      : `Order Cancelled: #${order.orderNumber}`,
+    text: `Hello ${rawName},\n\nYour order #${order.orderNumber} has been cancelled. Reason: ${rawReason}.${refundText}`,
     html: baseEmailWrapper({
-      title: `Order Cancelled #${order.orderNumber}`,
-      preheader: `Order #${order.orderNumber} cancellation notice.`,
+      title: `Order Cancelled #${safeOrderNumber}`,
+      preheader: `Order #${safeOrderNumber} cancellation notice.`,
       content,
     }),
   };

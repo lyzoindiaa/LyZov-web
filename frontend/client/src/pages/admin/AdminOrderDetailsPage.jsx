@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { orderService } from "../../services/cartService";
 import { SHIPPING_PLATFORMS, buildTrackingUrl } from "../../utils/shipmentPlatforms";
-// import { shippingService } from "../../services/shippingService"; // [DELHIVERY PAUSED]
+import { shippingService } from "../../services/shippingService";
 import { formatCurrency, formatDateTime } from "../../utils/formatters";
 import Modal from "../../components/ui/Modal";
 import Button from "../../components/ui/Button";
@@ -24,18 +24,18 @@ const EMAIL_TEMPLATES = [
 
 /**
  * Fulfillment statuses only move forward (e.g. processing cannot go back to pending).
+ * Terminal states (delivered, cancelled, refunded) are locked.
  */
 function getAvailableStatuses(currentStatus) {
-  if (currentStatus === "delivered") {
-    return ["delivered", "cancelled", "refunded"];
+  if (["delivered", "cancelled", "refunded"].includes(currentStatus)) {
+    return [currentStatus];
   }
-  if (["cancelled", "refunded"].includes(currentStatus)) {
-    return ALL_STATUS_OPTIONS;
+  if (currentStatus === "shipped") {
+    return ["shipped", "delivered"];
   }
   const idx = FORWARD_STATUSES.indexOf(currentStatus);
-  if (idx === -1) return ALL_STATUS_OPTIONS;
-  const forward = FORWARD_STATUSES.slice(idx);
-  return [...new Set([...forward, "cancelled", "refunded"])];
+  if (idx === -1) return [currentStatus];
+  return [...FORWARD_STATUSES.slice(idx), "cancelled"];
 }
 
 const AdminOrderDetailsPage = () => {
@@ -44,18 +44,43 @@ const AdminOrderDetailsPage = () => {
   const [order, setOrder] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isApprovingReturn, setIsApprovingReturn] = useState(false);
+  const [isRejectingReturn, setIsRejectingReturn] = useState(false);
+  const [isRefundingReturn, setIsRefundingReturn] = useState(false);
   const [isProcessingExchange, setIsProcessingExchange] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
-  // Delivered confirmation modal
+  // Delivered, Cancel & Return Refund confirmation modals
   const [showDeliveredModal, setShowDeliveredModal] = useState(false);
+  const [showCancelOrderModal, setShowCancelOrderModal] = useState(false);
+  const [adminCancelReason, setAdminCancelReason] = useState("Out of stock / Unable to fulfill");
+  const [isCancellingOrder, setIsCancellingOrder] = useState(false);
+  const [showRefundReturnModal, setShowRefundReturnModal] = useState(false);
+  const [refundReferenceInput, setRefundReferenceInput] = useState("");
+  const [refundNoteInput, setRefundNoteInput] = useState("Return received & verified at warehouse");
 
   // Manual shipment state (Platform, AWB, Tracking Link, Email Template, Subject, Body)
-  const [selectedPlatform, setSelectedPlatform] = useState("delhivery");
+  const [selectedPlatform, setSelectedPlatform] = useState("shiprocket");
   const [customPlatformLabel, setCustomPlatformLabel] = useState("");
   const [trackingInput, setTrackingInput] = useState("");
   const [trackingUrlInput, setTrackingUrlInput] = useState("");
   const [markAsShipped, setMarkAsShipped] = useState(true);
+
+  // Shiprocket automated fulfillment state
+  const [dispatchMode, setDispatchMode] = useState("shiprocket"); // "shiprocket" | "manual"
+  const [srWeightKg, setSrWeightKg] = useState("0.5");
+  const [srLengthCm, setSrLengthCm] = useState("20");
+  const [srBreadthCm, setSrBreadthCm] = useState("15");
+  const [srHeightCm, setSrHeightCm] = useState("10");
+  const [srSchedulePickup, setSrSchedulePickup] = useState(false);
+  const [srCouriers, setSrCouriers] = useState([]);
+  const [srSelectedCourierId, setSrSelectedCourierId] = useState("");
+  const [isCheckingRates, setIsCheckingRates] = useState(false);
+  const [isManifesting, setIsManifesting] = useState(false);
+  const [isRetryingAwb, setIsRetryingAwb] = useState(false);
+  const [isSchedulingPickup, setIsSchedulingPickup] = useState(false);
+  const [isFetchingDoc, setIsFetchingDoc] = useState("");
+  const [isCancellingShipment, setIsCancellingShipment] = useState(false);
+  const [isSyncingStatus, setIsSyncingStatus] = useState(false);
 
   const [selectedTemplate, setSelectedTemplate] = useState("standard");
   const [emailSubject, setEmailSubject] = useState("");
@@ -119,7 +144,7 @@ const AdminOrderDetailsPage = () => {
       setOrder(o);
 
       if (o) {
-        const plat = o.shippingPlatform || "delhivery";
+        const plat = o.shippingPlatform || "shiprocket";
         setSelectedPlatform(plat);
         setCustomPlatformLabel(o.shippingPlatformLabel || "");
         setTrackingInput(o.trackingNumber || "");
@@ -129,6 +154,41 @@ const AdminOrderDetailsPage = () => {
         const initialTpl = generateEmailContent("standard", o, plat, o.shippingPlatformLabel, o.trackingNumber, computedUrl);
         setEmailSubject(initialTpl.subject);
         setEmailBody(initialTpl.body);
+
+        // Pre-populate Shiprocket package dimensions across all ordered products
+        let totalWeightKg = 0;
+        let maxL = 0;
+        let maxB = 0;
+        let sumH = 0;
+        for (const item of o.items || []) {
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const prod = item.product && typeof item.product === "object" ? item.product : null;
+          if (prod?.weight) {
+            const m = String(prod.weight).match(/\d+(\.\d+)?/);
+            if (m) {
+              const num = parseFloat(m[0]);
+              const rawLower = String(prod.weight).toLowerCase();
+              const kg = rawLower.includes("kg")
+                ? num
+                : rawLower.includes("g")
+                ? num / 1000
+                : num > 25
+                ? num / 1000
+                : num;
+              totalWeightKg += kg * qty;
+            }
+          }
+          const l = parseFloat(prod?.packagingSizeLength || prod?.productSizeLength);
+          const b = parseFloat(prod?.packagingSizeWidth || prod?.productSizeWidth);
+          const h = parseFloat(prod?.packagingSizeHeight || prod?.productSizeHeight);
+          if (Number.isFinite(l) && l > 0) maxL = Math.max(maxL, l);
+          if (Number.isFinite(b) && b > 0) maxB = Math.max(maxB, b);
+          if (Number.isFinite(h) && h > 0) sumH += h * qty;
+        }
+        if (totalWeightKg > 0) setSrWeightKg(String(Number(Math.max(0.1, totalWeightKg).toFixed(2))));
+        if (maxL > 0) setSrLengthCm(String(maxL));
+        if (maxB > 0) setSrBreadthCm(String(maxB));
+        if (sumH > 0) setSrHeightCm(String(sumH));
       }
     } catch (err) {
       if (!silent) {
@@ -268,6 +328,11 @@ const AdminOrderDetailsPage = () => {
       setShowDeliveredModal(true);
       return;
     }
+    if (newStatus === "cancelled") {
+      setAdminCancelReason("Out of stock / Unable to fulfill");
+      setShowCancelOrderModal(true);
+      return;
+    }
     updateOrder({ status: newStatus }, "Order status updated");
   };
 
@@ -276,32 +341,217 @@ const AdminOrderDetailsPage = () => {
     setShowDeliveredModal(false);
   };
 
-  /* [DELHIVERY PAUSED] — Delhivery manifest handler commented out.
-  const handleManifest = async () => {
+  const handleConfirmAdminCancel = async () => {
+    try {
+      setIsCancellingOrder(true);
+      const res = await orderService.adminCancelOrder(
+        orderId,
+        adminCancelReason.trim() || "Cancelled by seller/admin"
+      );
+      toast.success(
+        res?.data?.orderStatus === "refunded"
+          ? "Order cancelled, Shiprocket pickup stopped & Razorpay refund issued! ✓"
+          : "Order cancelled & Shiprocket pickup stopped! ✓"
+      );
+      setShowCancelOrderModal(false);
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to cancel order");
+    } finally {
+      setIsCancellingOrder(false);
+    }
+  };
+
+  const handleCheckRates = async () => {
+    try {
+      setIsCheckingRates(true);
+      const res = await shippingService.checkServiceability({
+        orderId,
+        weightKg: Number(srWeightKg) || 0.5,
+        lengthCm: Number(srLengthCm) || 20,
+        breadthCm: Number(srBreadthCm) || 15,
+        heightCm: Number(srHeightCm) || 10,
+      });
+      const couriers = res?.data?.couriers || [];
+      setSrCouriers(couriers);
+      if (couriers.length === 0) {
+        toast.warn("No serviceable Shiprocket couriers returned for this pincode/weight.");
+      } else {
+        toast.success(`Found ${couriers.length} serviceable courier(s)!`);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to fetch Shiprocket courier rates");
+    } finally {
+      setIsCheckingRates(false);
+    }
+  };
+
+  const handleManifestShiprocket = async () => {
     try {
       setIsManifesting(true);
-      await shippingService.manifestOrder(orderId);
-      toast.success("Manifested successfully with Delhivery!");
-      loadOrder();
+      const res = await shippingService.manifestOrder(orderId, {
+        weightKg: Number(srWeightKg) || 0.5,
+        lengthCm: Number(srLengthCm) || 20,
+        breadthCm: Number(srBreadthCm) || 15,
+        heightCm: Number(srHeightCm) || 10,
+        courierId: srSelectedCourierId ? Number(srSelectedCourierId) : undefined,
+        schedulePickup: srSchedulePickup,
+      });
+      if (res?.partialManifest) {
+        toast.warning(res.message || "Order created in Shiprocket; AWB pending retry.");
+      } else {
+        toast.success(res?.message || "Manifested successfully with Shiprocket!");
+      }
+      await loadOrder({ silent: true });
     } catch (err) {
       toast.error("Manifestation failed: " + (err.response?.data?.message || err.message));
     } finally {
       setIsManifesting(false);
     }
   };
-  */
+
+  const handleRetryAwb = async (shipmentId) => {
+    try {
+      setIsRetryingAwb(true);
+      const res = await shippingService.assignAwb(shipmentId, {
+        courierId: srSelectedCourierId ? Number(srSelectedCourierId) : undefined,
+      });
+      toast.success(res?.message || "AWB assigned successfully!");
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "AWB assignment failed");
+    } finally {
+      setIsRetryingAwb(false);
+    }
+  };
+
+  const handleSchedulePickup = async (shipment) => {
+    try {
+      setIsSchedulingPickup(true);
+      await shippingService.requestPickup({
+        shipmentId: shipment._id,
+        shiprocketShipmentId: shipment.shiprocketShipmentId,
+      });
+      toast.success("Courier pickup scheduled with Shiprocket!");
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not schedule pickup");
+    } finally {
+      setIsSchedulingPickup(false);
+    }
+  };
+
+  const handleOpenShipmentDoc = async (docType, shipment) => {
+    const identifier = shipment.waybillNumber || shipment.shiprocketShipmentId || shipment.shiprocketOrderId || shipment._id;
+    try {
+      setIsFetchingDoc(docType);
+      let url = null;
+      if (docType === "label") {
+        const res = await shippingService.getShippingLabel(identifier);
+        url = res?.data?.labelUrl;
+      } else if (docType === "invoice") {
+        const res = await shippingService.getShippingInvoice(shipment.shiprocketOrderId || identifier);
+        url = res?.data?.invoiceUrl;
+      } else if (docType === "manifest") {
+        const res = await shippingService.generateManifest({
+          shipmentId: shipment._id,
+          shipmentIds: shipment.shiprocketShipmentId ? [shipment.shiprocketShipmentId] : [],
+        });
+        url = res?.data?.manifestUrl;
+      }
+      if (url) {
+        window.open(url, "_blank", "noopener,noreferrer");
+        await loadOrder({ silent: true });
+      } else {
+        toast.info(`No ${docType} PDF URL returned (offline/simulated mode or not yet available).`);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || `Failed to generate ${docType}`);
+    } finally {
+      setIsFetchingDoc("");
+    }
+  };
+
+  const handleCancelShiprocketShipment = async (shipment) => {
+    const identifier = shipment.waybillNumber || shipment.shiprocketOrderId || shipment._id;
+    try {
+      setIsCancellingShipment(true);
+      await shippingService.cancelShipment(identifier);
+      toast.success("Shiprocket shipment cancelled");
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to cancel shipment");
+    } finally {
+      setIsCancellingShipment(false);
+    }
+  };
+
+  const handleSyncLiveStatus = async (shipment) => {
+    const identifier = shipment.waybillNumber || shipment.shiprocketShipmentId || shipment._id;
+    try {
+      setIsSyncingStatus(true);
+      const res = await shippingService.syncShipmentStatus(identifier);
+      toast.success(res?.message || "Synced latest tracking status from Shiprocket!");
+      await loadOrder({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not sync live status");
+    } finally {
+      setIsSyncingStatus(false);
+    }
+  };
 
   const handleApproveReturn = async () => {
     try {
       setIsApprovingReturn(true);
       await orderService.approveReturn(orderId);
-      // [DELHIVERY PAUSED] Previously: "Return approved! Reverse pickup scheduled with Delhivery."
-      toast.success("Return approved! Coordinate pickup manually with your courier.");
+      toast.success("Return approved & Shiprocket reverse pickup registered!");
       loadOrder();
     } catch (err) {
       toast.error("Approval failed: " + (err.response?.data?.message || err.message));
     } finally {
       setIsApprovingReturn(false);
+    }
+  };
+
+  const handleRejectReturn = async () => {
+    const reason = window.prompt("Enter reason for declining this return request:", "Item not eligible for return");
+    if (reason === null) return;
+    try {
+      setIsRejectingReturn(true);
+      await orderService.rejectReturn(orderId, { reason: reason.trim() });
+      toast.success("Return request declined.");
+      loadOrder();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not reject return request");
+    } finally {
+      setIsRejectingReturn(false);
+    }
+  };
+
+  const handleOpenReturnRefundModal = () => {
+    setRefundReferenceInput("");
+    setRefundNoteInput("Return received & verified at warehouse");
+    setShowRefundReturnModal(true);
+  };
+
+  const handleCompleteReturnRefund = async () => {
+    if (order?.paymentMethod === "cod" && !refundReferenceInput.trim()) {
+      toast.error("Please enter the UPI or Bank UTR reference number for this COD refund.");
+      return;
+    }
+    try {
+      setIsRefundingReturn(true);
+      await orderService.completeReturnRefund(orderId, {
+        refundReference: refundReferenceInput.trim() || undefined,
+        note: refundNoteInput.trim() || "Return received & verified — refund issued",
+      });
+      toast.success("Return completed, stock restored & refund issued! ✓");
+      setShowRefundReturnModal(false);
+      loadOrder();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to complete return refund");
+    } finally {
+      setIsRefundingReturn(false);
     }
   };
 
@@ -343,9 +593,57 @@ const AdminOrderDetailsPage = () => {
   if (!order) return null;
 
   const isDelivered = order.orderStatus === "delivered";
+  const isLockedTerminal = ["delivered", "cancelled", "refunded"].includes(order.orderStatus);
 
   return (
     <>
+      {/* ── Rendered Email Preview Modal ── */}
+      <Modal
+        isOpen={showPreviewModal}
+        onClose={() => setShowPreviewModal(false)}
+        title="Shipment Email Preview"
+        size="md"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="rounded-xl border border-hairline bg-[var(--bg-subtle)] p-3.5 text-xs dark:border-hairline-dark flex flex-col gap-1.5">
+            <div>
+              <span className="font-bold text-stone uppercase">To: </span>
+              <span className="font-semibold text-[var(--ink)]">{previewData?.recipientEmail || order?.user?.email || "Customer"}</span>
+            </div>
+            <div>
+              <span className="font-bold text-stone uppercase">Subject: </span>
+              <span className="font-semibold text-[var(--ink)]">{emailSubject || previewData?.emailSubject}</span>
+            </div>
+            {(trackingUrlInput || previewData?.trackingUrl) && (
+              <div className="truncate">
+                <span className="font-bold text-stone uppercase">Tracking URL: </span>
+                <span className="text-[var(--accent)]">{trackingUrlInput || previewData?.trackingUrl}</span>
+              </div>
+            )}
+          </div>
+
+          <pre className="whitespace-pre-wrap rounded-xl border border-border bg-[var(--surface)] p-4 text-xs leading-relaxed font-sans text-[var(--ink)] max-h-64 overflow-y-auto">
+            {emailBody || previewData?.emailBody}
+          </pre>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="secondary" onClick={() => setShowPreviewModal(false)}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isSendingEmail}
+              onClick={async () => {
+                setShowPreviewModal(false);
+                await handleSaveShipment({ sendEmail: true });
+              }}
+            >
+              Send This Email Now
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       {/* ── Delivered confirmation modal (uses app's Modal component) ── */}
       <Modal
         isOpen={showDeliveredModal}
@@ -386,6 +684,151 @@ const AdminOrderDetailsPage = () => {
         </div>
       </Modal>
 
+      {/* ── Cancel Order & Auto-Refund Modal ── */}
+      <Modal
+        isOpen={showCancelOrderModal}
+        onClose={() => !isCancellingOrder && setShowCancelOrderModal(false)}
+        title="Cancel Order & Stop Shipment?"
+        size="sm"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-3.5 dark:border-red-900/50 dark:bg-red-950/30">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
+            <p className="text-xs text-red-900 dark:text-red-200 leading-relaxed">
+              This will immediately <strong>cancel the Shiprocket AWB &amp; pickup</strong>, restore product stock, unlock any used coupon, void seller payout, and{" "}
+              {order.paymentMethod === "razorpay" && order.isPaid ? (
+                <strong>automatically refund {formatCurrency(order.totalPrice)} via Razorpay</strong>
+              ) : (
+                <strong>mark this COD order as cancelled</strong>
+              )}
+              .
+            </p>
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-stone">Cancellation Reason (sent to customer)</label>
+            <input
+              type="text"
+              value={adminCancelReason}
+              onChange={(e) => setAdminCancelReason(e.target.value)}
+              placeholder="e.g. Out of stock / Quality check failed"
+              className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setShowCancelOrderModal(false)}
+              disabled={isCancellingOrder}
+            >
+              Keep Order
+            </Button>
+            <Button
+              variant="danger"
+              isLoading={isCancellingOrder}
+              onClick={handleConfirmAdminCancel}
+            >
+              Confirm Cancel{order.paymentMethod === "razorpay" && order.isPaid ? " & Refund" : ""}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* ── Complete Return & Issue Refund Modal ── */}
+      <Modal
+        isOpen={showRefundReturnModal}
+        onClose={() => !isRefundingReturn && setShowRefundReturnModal(false)}
+        title="Complete Return & Issue Refund"
+        size="md"
+      >
+        <div className="flex flex-col gap-4">
+          {order.paymentMethod === "cod" ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200 flex flex-col gap-2">
+              <p className="font-bold text-sm">
+                Cash on Delivery Return — Transfer {formatCurrency(order.totalPrice)} to Customer
+              </p>
+              {order.returnPayoutDetails?.upiId ? (
+                <p>
+                  Customer UPI ID:{" "}
+                  <span className="font-mono font-bold text-sm bg-white/80 dark:bg-stone-900 px-2 py-0.5 rounded">
+                    {order.returnPayoutDetails.upiId}
+                  </span>
+                </p>
+              ) : order.returnPayoutDetails?.accountNumber ? (
+                <div className="flex flex-col gap-0.5">
+                  <p>
+                    Account Holder: <strong>{order.returnPayoutDetails.accountHolderName}</strong>
+                  </p>
+                  <p>
+                    Account No: <span className="font-mono font-bold">{order.returnPayoutDetails.accountNumber}</span> · IFSC:{" "}
+                    <span className="font-mono font-bold">{order.returnPayoutDetails.ifscCode}</span>
+                  </p>
+                </div>
+              ) : (
+                <p className="italic">
+                  No UPI/Bank details stored on order — verify destination with customer ({order.shippingAddress?.phone}) before transferring.
+                </p>
+              )}
+              <p className="text-[11px] opacity-85">
+                Transfer the refund via UPI/NEFT first, then paste the 12-digit UTR / transaction reference below.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+              This order was paid online via <strong>Razorpay</strong>. Confirming below will{" "}
+              <strong>automatically trigger a {formatCurrency(order.totalPrice)} Razorpay refund</strong> back to the customer&apos;s original payment method, restore item inventory, and void seller payout.
+            </div>
+          )}
+
+          {order.paymentMethod === "cod" && (
+            <div>
+              <label className="text-xs font-semibold text-stone">
+                UPI / Bank UTR Reference Number <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                value={refundReferenceInput}
+                onChange={(e) => setRefundReferenceInput(e.target.value)}
+                placeholder="e.g. 435219874512 (UTR / UPI Ref)"
+                className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm font-mono text-[var(--ink)] outline-none"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-stone">Inspection / Refund Note</label>
+            <input
+              type="text"
+              value={refundNoteInput}
+              onChange={(e) => setRefundNoteInput(e.target.value)}
+              placeholder="e.g. Return received & verified at warehouse"
+              className="mt-1.5 w-full rounded-lg border border-border bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-1">
+            <Button
+              variant="secondary"
+              onClick={() => setShowRefundReturnModal(false)}
+              disabled={isRefundingReturn}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              isLoading={isRefundingReturn}
+              onClick={handleCompleteReturnRefund}
+            >
+              {order.paymentMethod === "cod"
+                ? "Save UTR & Mark Refunded"
+                : `Issue ${formatCurrency(order.totalPrice)} Razorpay Refund`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <div className="flex flex-col gap-6">
         {/* Page header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -409,17 +852,27 @@ const AdminOrderDetailsPage = () => {
                   <Lock size={11} /> Delivered &amp; Locked
                 </span>
               )}
+              {order.orderStatus === "cancelled" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700 dark:bg-red-950 dark:text-red-300">
+                  <Lock size={11} /> Cancelled &amp; Locked
+                </span>
+              )}
+              {order.orderStatus === "refunded" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                  <Lock size={11} /> Refunded &amp; Locked
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-stone">Placed on {formatDateTime(order.createdAt)}</p>
           </div>
 
-          {/* Status selector + WhatsApp button */}
+          {/* Status selector + Cancel + WhatsApp button */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={order.orderStatus}
-              disabled={isUpdatingStatus}
+              disabled={isUpdatingStatus || isLockedTerminal}
               onChange={(e) => handleStatusSelectChange(e.target.value)}
-              className="rounded-lg border border-ink/12 bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
+              className="rounded-lg border border-ink/12 bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-cream/15 dark:bg-[var(--bg-raised)] dark:text-[var(--ink)]"
             >
               {getAvailableStatuses(order.orderStatus).map((s) => (
                 <option
@@ -431,6 +884,19 @@ const AdminOrderDetailsPage = () => {
                 </option>
               ))}
             </select>
+
+            {["pending", "processing"].includes(order.orderStatus) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminCancelReason("Out of stock / Unable to fulfill");
+                  setShowCancelOrderModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+              >
+                Cancel Order{order.paymentMethod === "razorpay" && order.isPaid ? " & Refund" : ""}
+              </button>
+            )}
 
             {/* 1-click WhatsApp update button — free, opens WhatsApp with pre-filled message */}
             <a
@@ -470,20 +936,61 @@ const AdminOrderDetailsPage = () => {
                       </strong>
                     </p>
                   )}
+                  {!order.isExchange &&
+                    order.paymentMethod === "cod" &&
+                    (order.returnPayoutDetails?.upiId || order.returnPayoutDetails?.accountNumber) && (
+                      <p className="mt-1 text-xs text-amber-950 dark:text-amber-100">
+                        COD Refund To:{" "}
+                        {order.returnPayoutDetails.upiId ? (
+                          <span className="font-mono font-bold">UPI {order.returnPayoutDetails.upiId}</span>
+                        ) : (
+                          <span className="font-mono font-bold">
+                            {order.returnPayoutDetails.accountHolderName} · A/C {order.returnPayoutDetails.accountNumber} · IFSC {order.returnPayoutDetails.ifscCode}
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  {order.returnRejectionReason && order.returnStatus === "Rejected" && (
+                    <p className="mt-0.5 text-xs text-red-700 dark:text-red-300">
+                      Declined Reason: <strong>{order.returnRejectionReason}</strong>
+                    </p>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {order.returnStatus === "Requested" && (
-                  <button
-                    type="button"
-                    disabled={isApprovingReturn}
-                    onClick={handleApproveReturn}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    <CheckCircle size={14} />
-                    {isApprovingReturn ? "Approving..." : "Approve Return & Coordinate Pickup"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={isApprovingReturn || isRejectingReturn}
+                      onClick={handleApproveReturn}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle size={14} />
+                      {isApprovingReturn ? "Scheduling..." : "Approve Return (Auto-Schedule Pickup)"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isApprovingReturn || isRejectingReturn}
+                      onClick={handleRejectReturn}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {isRejectingReturn ? "Declining..." : "Reject Return"}
+                    </button>
+                  </>
                 )}
+                {!order.isExchange &&
+                  ["Approved", "Picked Up", "Returned"].includes(order.returnStatus) && (
+                    <button
+                      type="button"
+                      disabled={isRefundingReturn}
+                      onClick={handleOpenReturnRefundModal}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      <CheckCircle size={14} />
+                      {isRefundingReturn ? "Issuing Refund..." : "Complete Return & Issue Refund"}
+                    </button>
+                  )}
                 {order.isExchange &&
                   ["Approved", "Picked Up", "Returned"].includes(order.returnStatus) && (
                     <button
@@ -493,7 +1000,7 @@ const AdminOrderDetailsPage = () => {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                     >
                       <RefreshCw size={14} className={isProcessingExchange ? "animate-spin" : ""} />
-                      {isProcessingExchange ? "Creating Replacement..." : "Process Exchange (Create Replacement Order)"}
+                      {isProcessingExchange ? "Creating Replacement..." : "Process Exchange (Auto-Ship Replacement)"}
                     </button>
                   )}
               </div>
@@ -558,25 +1065,304 @@ const AdminOrderDetailsPage = () => {
           </section>
 
           <div className="flex flex-col gap-6">
-            {/*
-              ── Shipment & Courier Card ──
-              [DELHIVERY PAUSED] Previously showed Delhivery manifest button.
-              Now shows generic manual courier tracking assignment.
-              Admin should update order status to "Shipped" after dispatching manually.
-            */}
+            {/* ── Shipment & Courier Card (Shiprocket Automated + Manual Fallback) ── */}
             <section className="card-surface p-5">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold flex items-center gap-2">
                   <Truck size={18} className="text-[var(--accent)]" /> Shipment &amp; Dispatch
                 </h2>
-                {order.trackingNumber && (
+                {order.trackingNumber && !["cancelled", "refunded"].includes(order.orderStatus) && (
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                     AWB Assigned
                   </span>
                 )}
               </div>
 
-              {order.trackingNumber && !isEditingTracking ? (
+              {(() => {
+                const forwardShipment = (order.shipments || []).find(
+                  (s) => s.direction !== "reverse" && s.status !== "Cancelled"
+                );
+                const reverseShipment = (order.shipments || []).find(
+                  (s) => s.direction === "reverse" && s.status !== "Cancelled"
+                );
+
+                return (
+                  <div className="flex flex-col gap-4">
+                    {["cancelled", "refunded"].includes(order.orderStatus) && !forwardShipment ? (
+                      <div className="rounded-xl border border-hairline bg-[var(--bg-subtle)] p-3.5 text-xs text-stone dark:border-hairline-dark flex items-center gap-2">
+                        <Lock size={14} className="shrink-0" />
+                        <span>
+                          Forward dispatch is locked because this order has been{" "}
+                          <strong className="text-[var(--ink)]">{order.orderStatus}</strong>.
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                    {/* Mode Switcher Tabs */}
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bg-subtle)] p-1 border border-border">
+                      <button
+                        type="button"
+                        onClick={() => setDispatchMode("shiprocket")}
+                        className={`rounded-lg py-1.5 text-xs font-bold transition-all ${
+                          dispatchMode === "shiprocket"
+                            ? "bg-[var(--surface)] text-[var(--accent)] shadow-sm"
+                            : "text-stone hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        Shiprocket Automated
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDispatchMode("manual")}
+                        className={`rounded-lg py-1.5 text-xs font-bold transition-all ${
+                          dispatchMode === "manual"
+                            ? "bg-[var(--surface)] text-[var(--accent)] shadow-sm"
+                            : "text-stone hover:text-[var(--ink)]"
+                        }`}
+                      >
+                        Manual AWB &amp; Email
+                      </button>
+                    </div>
+
+                    {dispatchMode === "shiprocket" ? (
+                      forwardShipment ? (
+                        <div className="flex flex-col gap-3">
+                          <div className="p-3.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-bg,rgba(197,160,89,0.08))] flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-stone">
+                                {forwardShipment.courierName || "Shiprocket"} · {forwardShipment.status}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                                  Auto-Shipped
+                                </span>
+                                {forwardShipment.isTest && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                    Simulated
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            {forwardShipment.waybillNumber ? (
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-mono font-extrabold text-base text-[var(--accent)]">
+                                  {forwardShipment.waybillNumber}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={handleCopyTracking}
+                                  title="Copy AWB Number"
+                                  className="p-1.5 rounded-lg border border-border bg-white text-xs text-[var(--ink)] dark:bg-stone-900"
+                                >
+                                  <Copy size={13} />
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                Order created in Shiprocket — AWB assignment pending.
+                              </p>
+                            )}
+                            <div className="text-[11px] text-stone flex flex-wrap gap-x-3 gap-y-1">
+                              {forwardShipment.shiprocketOrderId && (
+                                <span>SR Order: #{forwardShipment.shiprocketOrderId}</span>
+                              )}
+                              {forwardShipment.shiprocketShipmentId && (
+                                <span>Shipment: #{forwardShipment.shiprocketShipmentId}</span>
+                              )}
+                              {forwardShipment.pickupScheduledDate && (
+                                <span>Pickup: {forwardShipment.pickupScheduledDate}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {!forwardShipment.waybillNumber && (
+                            <button
+                              type="button"
+                              onClick={() => handleRetryAwb(forwardShipment._id)}
+                              disabled={isRetryingAwb}
+                              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              <RefreshCw size={13} className={isRetryingAwb ? "animate-spin" : ""} />
+                              {isRetryingAwb ? "Assigning AWB..." : "Retry AWB Assignment"}
+                            </button>
+                          )}
+
+                          {forwardShipment.waybillNumber && (
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShipmentDoc("label", forwardShipment)}
+                                disabled={isFetchingDoc === "label"}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                              >
+                                <FileText size={13} />
+                                {isFetchingDoc === "label" ? "Loading..." : "Label PDF"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShipmentDoc("invoice", forwardShipment)}
+                                disabled={isFetchingDoc === "invoice"}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                              >
+                                <FileText size={13} />
+                                {isFetchingDoc === "invoice" ? "Loading..." : "Invoice PDF"}
+                              </button>
+                              {!["Pickup Scheduled", "Picked Up", "In Transit", "Out for Delivery", "Delivered"].includes(
+                                forwardShipment.status
+                              ) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSchedulePickup(forwardShipment)}
+                                  disabled={isSchedulingPickup}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  <Truck size={13} />
+                                  {isSchedulingPickup ? "Scheduling..." : "Schedule Pickup"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShipmentDoc("manifest", forwardShipment)}
+                                disabled={isFetchingDoc === "manifest"}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                              >
+                                <FileText size={13} />
+                                {isFetchingDoc === "manifest" ? "Loading..." : "Manifest PDF"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSyncLiveStatus(forwardShipment)}
+                                disabled={isSyncingStatus}
+                                className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                              >
+                                <RefreshCw size={13} className={isSyncingStatus ? "animate-spin" : ""} />
+                                {isSyncingStatus ? "Refreshing Status..." : "Refresh Live Status from Shiprocket"}
+                              </button>
+                            </div>
+                          )}
+
+                          {!["Delivered", "Cancelled", "RTO Delivered"].includes(forwardShipment.status) && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelShiprocketShipment(forwardShipment)}
+                              disabled={isCancellingShipment}
+                              className="text-xs font-semibold text-red-600 hover:underline text-left w-fit disabled:opacity-50"
+                            >
+                              {isCancellingShipment ? "Cancelling..." : "Cancel Shiprocket Shipment"}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3">
+                          <div className="grid grid-cols-4 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-stone mb-1">Wt (kg)</label>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0.1"
+                                value={srWeightKg}
+                                onChange={(e) => setSrWeightKg(e.target.value)}
+                                className="w-full rounded-lg border border-border bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-stone mb-1">L (cm)</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={srLengthCm}
+                                onChange={(e) => setSrLengthCm(e.target.value)}
+                                className="w-full rounded-lg border border-border bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-stone mb-1">B (cm)</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={srBreadthCm}
+                                onChange={(e) => setSrBreadthCm(e.target.value)}
+                                className="w-full rounded-lg border border-border bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase text-stone mb-1">H (cm)</label>
+                              <input
+                                type="number"
+                                min="1"
+                                value={srHeightCm}
+                                onChange={(e) => setSrHeightCm(e.target.value)}
+                                className="w-full rounded-lg border border-border bg-[var(--bg-subtle)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)]"
+                              />
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={handleCheckRates}
+                            disabled={isCheckingRates}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-[var(--bg-subtle)] px-3 py-2 text-xs font-semibold text-[var(--ink)] hover:opacity-85 disabled:opacity-50"
+                          >
+                            <RefreshCw size={13} className={isCheckingRates ? "animate-spin" : ""} />
+                            {isCheckingRates ? "Checking Couriers..." : "Compare Shiprocket Courier Rates"}
+                          </button>
+
+                          {srCouriers.length > 0 && (
+                            <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto rounded-xl border border-border p-2 bg-[var(--bg-subtle)]">
+                              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer p-1">
+                                <input
+                                  type="radio"
+                                  name="srCourier"
+                                  checked={srSelectedCourierId === ""}
+                                  onChange={() => setSrSelectedCourierId("")}
+                                />
+                                <span>Auto-assign best courier</span>
+                              </label>
+                              {srCouriers.map((c) => (
+                                <label
+                                  key={c.courierCompanyId}
+                                  className="flex items-center justify-between gap-2 text-xs cursor-pointer p-1 rounded hover:bg-[var(--surface)]"
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <input
+                                      type="radio"
+                                      name="srCourier"
+                                      checked={String(srSelectedCourierId) === String(c.courierCompanyId)}
+                                      onChange={() => setSrSelectedCourierId(String(c.courierCompanyId))}
+                                    />
+                                    <span className="font-semibold">{c.courierName}</span>
+                                  </span>
+                                  <span className="text-stone whitespace-nowrap">
+                                    ₹{c.rate} {c.estimatedDays ? `· ${c.estimatedDays}d` : ""}
+                                  </span>
+                                </label>
+                              ))}
+                            </div>
+                          )}
+
+                          <label className="flex items-center gap-2 text-xs text-stone cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={srSchedulePickup}
+                              onChange={(e) => setSrSchedulePickup(e.target.checked)}
+                              className="rounded accent-[var(--accent)]"
+                            />
+                            <span>Schedule courier pickup immediately</span>
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={handleManifestShiprocket}
+                            disabled={isManifesting || ["cancelled", "refunded"].includes(order.orderStatus)}
+                            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-50 shadow-sm"
+                          >
+                            <Truck size={14} />
+                            {isManifesting ? "Creating Shipment..." : "Ship with Shiprocket"}
+                          </button>
+                        </div>
+                      )
+                    ) : order.trackingNumber && !isEditingTracking ? (
                 <div className="flex flex-col gap-3">
                   <div className="p-3.5 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-bg,rgba(197,160,89,0.08))] flex items-center justify-between gap-3">
                     <div>
@@ -829,6 +1615,57 @@ const AdminOrderDetailsPage = () => {
                   </div>
                 </div>
               )}
+                      </>
+                    )}
+
+                    {reverseShipment && (
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/30 flex flex-col gap-2">
+                        <div>
+                          <p className="font-bold text-amber-900 dark:text-amber-200">
+                            Reverse Return Shipment ({reverseShipment.status})
+                          </p>
+                          <p className="mt-0.5 text-stone">
+                            AWB: <span className="font-mono font-semibold">{reverseShipment.waybillNumber || "Pending"}</span>
+                            {reverseShipment.shiprocketOrderId ? ` · SR #${reverseShipment.shiprocketOrderId}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {!reverseShipment.waybillNumber && (
+                            <button
+                              type="button"
+                              onClick={() => handleRetryAwb(reverseShipment._id)}
+                              disabled={isRetryingAwb}
+                              className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {isRetryingAwb ? "Assigning..." : "Retry Reverse AWB"}
+                            </button>
+                          )}
+                          {reverseShipment.waybillNumber && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenShipmentDoc("label", reverseShipment)}
+                                disabled={isFetchingDoc === "label"}
+                                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] dark:bg-stone-900"
+                              >
+                                Return Label PDF
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSyncLiveStatus(reverseShipment)}
+                                disabled={isSyncingStatus}
+                                className="rounded-lg border border-border bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)] dark:bg-stone-900"
+                              >
+                                Refresh Status
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </section>
 
             {/* Customer */}
@@ -855,9 +1692,35 @@ const AdminOrderDetailsPage = () => {
                 <div className="flex justify-between text-stone">
                   <span>Payment</span>
                   <span className="capitalize">
-                    {order.paymentMethod} · {order.paymentResult?.currency?.toUpperCase() || "INR"}
+                    {order.paymentMethod} · {order.payment?.currency || order.paymentResult?.currency?.toUpperCase() || "INR"}
                   </span>
                 </div>
+                <div className="flex justify-between text-stone">
+                  <span>Payment Status</span>
+                  <span className="font-semibold capitalize">
+                    {order.paymentStatus || (order.isPaid ? "captured" : "pending")}
+                  </span>
+                </div>
+                {order.cancelReason && (
+                  <div className="flex justify-between gap-4 text-red-600 dark:text-red-400 text-xs">
+                    <span>Cancel Reason</span>
+                    <span className="text-right font-medium">{order.cancelReason}</span>
+                  </div>
+                )}
+                {Array.isArray(order.payment?.refunds) &&
+                  order.payment.refunds.map((rf, idx) => (
+                    <div
+                      key={rf.refundId || idx}
+                      className="flex justify-between gap-3 rounded-lg bg-emerald-50/80 dark:bg-emerald-950/30 px-2.5 py-1.5 text-xs text-emerald-800 dark:text-emerald-200"
+                    >
+                      <span>
+                        Refund ({rf.method === "manual_cod" ? "COD UTR" : "Razorpay"} · {rf.status || "processed"})
+                      </span>
+                      <span className="font-mono font-bold">
+                        {rf.refundId} · {formatCurrency((rf.amount || 0) / 100)}
+                      </span>
+                    </div>
+                  ))}
                 <div className="flex justify-between gap-4 text-stone">
                   <span>Items</span>
                   <span className="tabular-nums whitespace-nowrap">{formatCurrency(order.itemsPrice)}</span>

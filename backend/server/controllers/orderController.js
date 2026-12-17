@@ -26,7 +26,17 @@ const {
   buildDefaultShipmentEmailText,
 } = require("../config/shippingPlatforms");
 const Shipment = require("../models/Shipment");
-const delhiveryService = require("../services/delhiveryService");
+const shiprocketService = require("../services/shiprocketService");
+const {
+  resolveSellerLogisticsProfile,
+  autoFulfillPlacedOrder,
+  normalizeShiprocketStatus,
+} = require("../controllers/shippingController");
+
+const PICKED_UP_SHIPMENT_STATUSES = ["Picked Up", "In Transit", "Out for Delivery", "Delivered"];
+
+const PRODUCT_SHIPPING_FIELDS =
+  "title slug images sku lyId hsnNumber weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight seller";
 const { restoreStockForItems, deductStockForItems } = require("../services/stockService");
 const { refundPayment } = require("../services/paymentService");
 const {
@@ -39,6 +49,7 @@ const {
   afterOrderPlaced,
   pickShippingAddress,
   assertShippingAddress,
+  releaseCoupon,
 } = require("../services/checkoutService");
 
 const TAX_RATE = Number(process.env.TAX_RATE) || 0; // 0 default for GST-inclusive catalog prices
@@ -91,6 +102,20 @@ const createOrder = asyncHandler(async (req, res) => {
   const shipping = pickShippingAddress(shippingAddress);
   assertShippingAddress(shipping);
 
+  if (shiprocketService.isEnabled()) {
+    const pinCheck = await shiprocketService.checkPincodeServiceability(shipping.postalCode);
+    if (!pinCheck.serviceable) {
+      throw ApiError.badRequest(
+        `Delivery is currently not serviceable to pincode ${shipping.postalCode}`
+      );
+    }
+    if (!pinCheck.codAvailable) {
+      throw ApiError.badRequest(
+        `Cash on Delivery is not available for pincode ${shipping.postalCode}. Please use online payment.`
+      );
+    }
+  }
+
   const snapshot = await buildCheckoutSnapshot(req.user);
 
   const order = await createOrderFromSnapshot({
@@ -131,9 +156,14 @@ const getMyOrders = asyncHandler(async (req, res) => {
 
 // [SINGLE-SELLER MODE] Resolve SubOrder._id -> parent Order._id when connected, and attach parent return/tracking metadata cleanly.
 const resolveParentOrderId = async (id) => {
-  if (mongoose.connection?.readyState === 1 && mongoose.isValidObjectId(id)) {
-    const sub = await SubOrder.findById(id).select("parentOrder").lean();
-    if (sub?.parentOrder) return sub.parentOrder;
+  if (mongoose.isValidObjectId(id)) {
+    if (mongoose.connection?.readyState === 1) {
+      const sub = await SubOrder.findById(id).select("parentOrder").lean();
+      if (sub?.parentOrder) return sub.parentOrder;
+    } else if (typeof SubOrder.findOne === "function") {
+      const sub = await Promise.resolve(SubOrder.findOne({ _id: id })).catch(() => null);
+      if (sub?.parentOrder) return sub.parentOrder;
+    }
   }
   return id;
 };
@@ -141,16 +171,58 @@ const resolveParentOrderId = async (id) => {
 const attachParentReturnMetadata = async (formatted, parentOrderId) => {
   if (!parentOrderId || mongoose.connection?.readyState !== 1) return formatted;
   const parent = await Order.findById(parentOrderId)
-    .select("orderNumber returnStatus returnReason isExchange exchangeDetails")
+    .select(
+      "orderNumber returnStatus returnReason returnRejectionReason returnPayoutDetails isExchange exchangeDetails cancelReason payment paymentMethod paymentStatus isPaid"
+    )
     .lean();
   if (parent) {
     formatted.parentOrderNumber = parent.orderNumber;
     formatted.returnStatus = parent.returnStatus;
     formatted.returnReason = parent.returnReason;
+    formatted.returnRejectionReason = parent.returnRejectionReason || "";
+    formatted.returnPayoutDetails = parent.returnPayoutDetails || null;
     formatted.isExchange = parent.isExchange;
     formatted.exchangeDetails = parent.exchangeDetails;
+    formatted.cancelReason = parent.cancelReason || formatted.cancelReason || "";
+    formatted.payment = parent.payment || null;
+    formatted.paymentMethod = parent.paymentMethod || formatted.paymentMethod;
+    formatted.paymentStatus = parent.paymentStatus || formatted.paymentStatus;
+    formatted.isPaid = Boolean(parent.isPaid);
   }
   return formatted;
+};
+
+const attachShipmentsToOrder = async (formatted, orderId) => {
+  if (!orderId || mongoose.connection?.readyState !== 1) return formatted;
+  try {
+    const shipments = await Shipment.find({ order: orderId }).sort("-createdAt").lean();
+    formatted.shipments = shipments || [];
+  } catch {
+    formatted.shipments = [];
+  }
+  return formatted;
+};
+
+const cancelShiprocketShipmentIfActive = async (shipment, logPrefix = "[Shiprocket]") => {
+  if (!shipment) return;
+  if (shiprocketService.isEnabled()) {
+    if (shipment.waybillNumber) {
+      try {
+        await shiprocketService.cancelShipmentAwbs([shipment.waybillNumber]);
+      } catch (err) {
+        console.error(`${logPrefix} AWB cancel warning:`, err.message);
+      }
+    }
+    if (shipment.shiprocketOrderId) {
+      try {
+        await shiprocketService.cancelOrders([shipment.shiprocketOrderId]);
+      } catch (err) {
+        console.error(`${logPrefix} Order cancel warning:`, err.message);
+      }
+    }
+  }
+  shipment.status = "Cancelled";
+  await shipment.save();
 };
 
 const syncSubOrderShipmentToParent = async (subOrder, { platformLabel }) => {
@@ -192,20 +264,21 @@ const getOrderById = asyncHandler(async (req, res) => {
 
     const subOrder = await SubOrder.findOne({ ...subOrderQuery, seller: req.user._id })
       .populate("customer", "name email phone")
-      .populate("items.product", "title slug images");
+      .populate("items.product", PRODUCT_SHIPPING_FIELDS);
 
     if (subOrder) {
       const formatted = subOrder.toObject();
       formatted.orderNumber = subOrder.subOrderNumber;
       formatted.user = subOrder.customer;
       await attachParentReturnMetadata(formatted, subOrder.parentOrder);
+      await attachShipmentsToOrder(formatted, subOrder.parentOrder);
       return sendSuccess(res, 200, "Sub-order fetched successfully", formatted);
     }
   }
 
   const order = await Order.findById(req.params.id)
     .populate("user", "name email")
-    .populate("items.product", "title slug images")
+    .populate("items.product", PRODUCT_SHIPPING_FIELDS)
     .populate("subOrders");
 
   if (!order) {
@@ -220,7 +293,7 @@ const getOrderById = asyncHandler(async (req, res) => {
   if (isSeller && !isAdmin) {
     const sellerSubOrder = await SubOrder.findOne({ parentOrder: order._id, seller: req.user._id })
       .populate("customer", "name email phone")
-      .populate("items.product", "title slug images");
+      .populate("items.product", PRODUCT_SHIPPING_FIELDS);
     if (!sellerSubOrder) {
       throw ApiError.forbidden("You do not have items in this order");
     }
@@ -228,31 +301,73 @@ const getOrderById = asyncHandler(async (req, res) => {
     formatted.orderNumber = sellerSubOrder.subOrderNumber;
     formatted.user = sellerSubOrder.customer;
     await attachParentReturnMetadata(formatted, sellerSubOrder.parentOrder);
+    await attachShipmentsToOrder(formatted, sellerSubOrder.parentOrder);
     return sendSuccess(res, 200, "Sub-order fetched successfully", formatted);
   }
 
-  return sendSuccess(res, 200, "Order fetched successfully", order);
+  const orderObj = order.toObject ? order.toObject() : order;
+  await attachShipmentsToOrder(orderObj, order._id);
+  return sendSuccess(res, 200, "Order fetched successfully", orderObj);
 });
 
-// @desc    Cancel an order (Customer or Admin)
-// @route   PUT /api/orders/:id/cancel or POST /api/orders/:id/cancel-request
-// @access  Private
-const cancelOrder = asyncHandler(async (req, res) => {
-  let order = await Order.findById(req.params.id);
+/**
+ * Enforces strict tenant ownership whenever a seller attempts to manage or ship an order.
+ */
+const assertSellerOwnsOrder = async (order, reqUser) => {
+  if (!order || !reqUser || reqUser.role !== "seller") return;
+  const userIdStr = String(reqUser._id || "");
+  const orderOwnerStr = String(order.user?._id || order.user || "");
+  if (userIdStr && orderOwnerStr && userIdStr === orderOwnerStr) return;
 
-  if (!order) throw ApiError.notFound("Order not found");
-  
-  const isOwner = order.user.toString() === req.user._id.toString();
-  const isAdminOrSeller = req.user.role === "admin" || req.user.role === "seller";
+  const itemsWithSeller = Array.isArray(order.items) ? order.items.filter((it) => it.seller) : [];
+  const ownsDirectItem = itemsWithSeller.some(
+    (it) => String(it.seller?._id || it.seller) === userIdStr
+  );
+  if (ownsDirectItem) return;
 
-  if (!isOwner && !isAdminOrSeller) {
+  const sub = await Promise.resolve(
+    SubOrder.findOne({ parentOrder: order._id, seller: reqUser._id })
+  ).catch(() => null);
+  if (sub) return;
+
+  if (itemsWithSeller.length > 0 || mongoose.connection?.readyState === 1) {
+    throw ApiError.forbidden("You do not have permission to manage this order");
+  }
+};
+
+/**
+ * Unified, race-safe pre-shipment cancellation + live pickup check + Razorpay refund + Shiprocket cancel + stock/coupon/payout reversal.
+ */
+const executeOrderCancellation = async ({
+  rawId,
+  reqUser,
+  reasonInput,
+  sourceLabel = "[Shiprocket]",
+  isAdminAction = false,
+}) => {
+  const targetOrderId = await resolveParentOrderId(rawId);
+  const initialOrder = await Order.findById(targetOrderId);
+  if (!initialOrder) throw ApiError.notFound("Order not found");
+
+  const userIdStr = String(reqUser?._id || "");
+  const orderOwnerStr = String(initialOrder.user?._id || initialOrder.user || "");
+  const isOwner = Boolean(userIdStr && orderOwnerStr && userIdStr === orderOwnerStr);
+  const isAdmin = reqUser?.role === "admin";
+  const isSeller = reqUser?.role === "seller";
+
+  if (!isOwner && !isAdmin && !isSeller) {
     throw ApiError.forbidden("You do not have access to this order");
   }
 
-  // Atomically claim cancellation to prevent concurrent race conditions
+  // Strict tenant check when a seller initiates cancellation
+  if (isSeller && !isOwner) {
+    await assertSellerOwnsOrder(initialOrder, reqUser);
+  }
+
+  // Atomically claim cancellation to prevent concurrent double-refund / double-stock-restore
   const claimedOrder = await Order.findOneAndUpdate(
     {
-      _id: req.params.id,
+      _id: initialOrder._id,
       cancellationClaimedAt: null,
       orderStatus: { $in: ["pending", "processing"] },
     },
@@ -261,112 +376,7 @@ const cancelOrder = asyncHandler(async (req, res) => {
   );
 
   if (!claimedOrder) {
-    const existing = await Order.findById(req.params.id);
-    if (!existing) throw ApiError.notFound("Order not found");
-    if (existing.cancellationClaimedAt || ["cancelled", "refunded"].includes(existing.orderStatus)) {
-      throw ApiError.badRequest("Order is already cancelled or cancellation is in progress");
-    }
-    throw ApiError.badRequest("Cannot cancel an order that has already shipped or delivered");
-  }
-
-  order = claimedOrder;
-
-  // Cancel active shipment record
-  const shipment = await Shipment.findOne({
-    order: order._id,
-    status: { $nin: ["Cancelled", "Returned", "RTO"] },
-  });
-
-  if (shipment) {
-    if (shipment.waybillNumber) {
-      try {
-        await delhiveryService.cancelOrder(shipment.waybillNumber);
-      } catch (delhiveryErr) {
-        console.error("[Delhivery] Cancellation API call failed:", delhiveryErr.message);
-      }
-    }
-    shipment.status = "Cancelled";
-    await shipment.save();
-  }
-
-  const reason = req.body.reason || (isAdminOrSeller && !isOwner ? "Cancelled by admin" : "Cancelled by customer");
-
-  // Refund if online payment was made via Razorpay
-  if (order.paymentMethod === "razorpay" && order.isPaid && order.payment?.razorpayPaymentId) {
-    try {
-      const refund = await refundPayment({
-        paymentId: order.payment.razorpayPaymentId,
-        amountPaise: order.payment.amount,
-        reason,
-        orderId: order._id,
-      });
-      order.orderStatus = "refunded";
-      order.paymentStatus = "refunded";
-      if (!order.payment.refunds) order.payment.refunds = [];
-      order.payment.refunds.push({
-        refundId: refund?.id,
-        amount: order.payment.amount,
-        status: refund?.status || "processed",
-      });
-      order.statusHistory.push({ status: "refunded", note: `Refund issued via Razorpay: ${reason}` });
-    } catch (err) {
-      await Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } });
-      throw ApiError.internal("Refund failed: " + (err?.error?.description || err.message));
-    }
-  } else if (order.paymentMethod === "stripe" && order.isPaid) {
-    order.orderStatus = "cancelled";
-    order.statusHistory.push({ status: "cancelled", note: `Legacy Stripe order cancelled: ${reason} (Manual refund required if paid)` });
-  } else {
-    order.orderStatus = "cancelled";
-    order.statusHistory.push({ status: "cancelled", note: reason });
-  }
-
-  // Restore inventory AFTER refund succeeds
-  await restoreStockForItems(order.items);
-
-  // Void child suborders and associated payouts
-  const cancelChildSubOrders = await SubOrder.find({ parentOrder: order._id });
-  for (const child of cancelChildSubOrders) {
-    child.orderStatus = "cancelled";
-    await handleSubOrderCancellation({ subOrder: child, reason });
-    await child.save();
-  }
-
-  order.cancelReason = reason;
-  await order.save();
-
-  await Notification.create({
-    user: order.user,
-    title: "Order Cancelled",
-    message: `Your order ${order.orderNumber} has been cancelled. Reason: ${reason}`,
-    type: "order",
-    link: `/dashboard/orders/${order._id}`,
-  }).catch(() => {});
-
-  await emailCustomerOrderCancelled(order, order.cancelReason).catch((err) =>
-    console.error("[EmailService] Order cancellation email error:", err.message)
-  );
-
-  return sendSuccess(res, 200, "Order cancelled successfully", order);
-});
-
-// @desc    Admin cancel order
-// @route   POST /api/orders/:id/admin-cancel
-// @access  Private/Admin
-const adminCancelOrder = asyncHandler(async (req, res) => {
-  const targetOrderId = await resolveParentOrderId(req.params.id);
-  const claimedOrder = await Order.findOneAndUpdate(
-    {
-      _id: targetOrderId,
-      cancellationClaimedAt: null,
-      orderStatus: { $in: ["pending", "processing"] },
-    },
-    { $set: { cancellationClaimedAt: new Date() } },
-    { new: true }
-  );
-
-  if (!claimedOrder) {
-    const existing = await Order.findById(targetOrderId);
+    const existing = await Order.findById(initialOrder._id);
     if (!existing) throw ApiError.notFound("Order not found");
     if (existing.cancellationClaimedAt || ["cancelled", "refunded"].includes(existing.orderStatus)) {
       throw ApiError.badRequest("Order is already cancelled or cancellation is in progress");
@@ -376,30 +386,104 @@ const adminCancelOrder = asyncHandler(async (req, res) => {
 
   const order = claimedOrder;
 
-  const shipment = await Shipment.findOne({
-    order: order._id,
-    status: { $nin: ["Cancelled", "Returned", "RTO"] },
-  });
-
-  if (shipment) {
-    if (shipment.waybillNumber) {
-      try {
-        await delhiveryService.cancelOrder(shipment.waybillNumber);
-      } catch (delhiveryErr) {
-        console.error("[Delhivery] Admin cancellation API call failed:", delhiveryErr.message);
-      }
+  const releaseCancelClaim = async () => {
+    if (typeof Order.findByIdAndUpdate === "function") {
+      await Promise.resolve(
+        Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } })
+      ).catch(() => {});
     }
-    shipment.status = "Cancelled";
-    await shipment.save();
+    order.cancellationClaimedAt = null;
+  };
+
+  // Fetch ALL active forward Shiprocket shipments on this order
+  let activeShipments = [];
+  if (mongoose.connection?.readyState === 1 && typeof Shipment.find === "function") {
+    activeShipments =
+      (await Shipment.find({
+        order: order._id,
+        direction: { $ne: "reverse" },
+        status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+      })) || [];
+  } else {
+    const singleShipment = await Shipment.findOne({
+      order: order._id,
+      status: { $nin: ["Cancelled", "Returned", "RTO", "RTO Initiated", "RTO Delivered"] },
+    });
+    if (singleShipment) activeShipments = [singleShipment];
   }
 
-  const reason = req.body.reason || "Cancelled by admin";
+  // Guard against late-webhook pickup race: verify courier has NOT already picked up the parcel before issuing refund
+  for (const sh of activeShipments) {
+    let liveStatus = sh.status;
+    if (
+      !PICKED_UP_SHIPMENT_STATUSES.includes(liveStatus) &&
+      shiprocketService.isEnabled() &&
+      sh.waybillNumber &&
+      typeof shiprocketService.trackByAwb === "function"
+    ) {
+      const liveTrack = await Promise.resolve(shiprocketService.trackByAwb(sh.waybillNumber)).catch(
+        () => null
+      );
+      const td = liveTrack?.tracking_data;
+      if (td) {
+        const trackInfo = td.shipment_track?.[0] || {};
+        const rawStatus = trackInfo.current_status || td.shipment_status_label || "";
+        const statusId = td.shipment_status ?? trackInfo.current_status_id ?? null;
+        liveStatus = normalizeShiprocketStatus(statusId, rawStatus, sh.status);
+      }
+    }
 
-  if (order.paymentMethod === "razorpay" && order.isPaid && order.payment?.razorpayPaymentId) {
+    if (PICKED_UP_SHIPMENT_STATUSES.includes(liveStatus)) {
+      if (sh.status !== liveStatus) {
+        sh.status = liveStatus;
+        await sh.save().catch(() => {});
+      }
+      order.cancellationClaimedAt = null;
+      if (liveStatus === "Delivered") {
+        order.orderStatus = "delivered";
+        order.isDelivered = true;
+        order.deliveredAt = order.deliveredAt || new Date();
+        if (order.paymentMethod === "cod" && !order.isPaid) {
+          order.isPaid = true;
+          order.paidAt = new Date();
+          order.paymentStatus = "captured";
+        }
+      } else {
+        order.orderStatus = "shipped";
+      }
+      if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+      order.statusHistory.push({
+        status: order.orderStatus,
+        note: `Cancellation blocked — live Shiprocket scan confirmed courier status "${liveStatus}" (AWB: ${sh.waybillNumber || "N/A"}).`,
+      });
+      await order.save().catch(() => {});
+      throw ApiError.badRequest(
+        "Your parcel has already been picked up by the courier and can no longer be cancelled. You may refuse delivery at your doorstep or request a return after delivery."
+      );
+    }
+  }
+
+  const defaultReason =
+    isAdminAction || ((isAdmin || isSeller) && !isOwner)
+      ? `Cancelled by ${isAdmin ? "admin" : "seller"}`
+      : "Cancelled by customer";
+  const reason = String(reasonInput || "").trim() || defaultReason;
+
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+
+  // Issue Razorpay refund FIRST before cancelling Shiprocket AWB so a transient Razorpay failure never strands a dead AWB
+  if (
+    order.paymentMethod === "razorpay" &&
+    order.isPaid &&
+    order.payment?.razorpayPaymentId &&
+    order.paymentStatus !== "refunded"
+  ) {
+    const refundAmountPaise =
+      order.payment.amount || Math.round((Number(order.totalPrice) || 0) * 100);
     try {
       const refund = await refundPayment({
         paymentId: order.payment.razorpayPaymentId,
-        amountPaise: order.payment.amount,
+        amountPaise: refundAmountPaise,
         reason,
         orderId: order._id,
       });
@@ -408,28 +492,62 @@ const adminCancelOrder = asyncHandler(async (req, res) => {
       if (!order.payment.refunds) order.payment.refunds = [];
       order.payment.refunds.push({
         refundId: refund?.id,
-        amount: order.payment.amount,
+        amount: refundAmountPaise,
         status: refund?.status || "processed",
+        method: "razorpay",
       });
-      order.statusHistory.push({ status: "refunded", note: `Refund issued via Razorpay: ${reason}` });
+      order.statusHistory.push({
+        status: "refunded",
+        note: `Order cancelled & refund issued via Razorpay (${refund?.id || "processed"}): ${reason}`,
+      });
     } catch (err) {
-      await Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } });
+      await releaseCancelClaim();
       throw ApiError.internal("Refund failed: " + (err?.error?.description || err.message));
     }
   } else if (order.paymentMethod === "stripe" && order.isPaid) {
     order.orderStatus = "cancelled";
-    order.statusHistory.push({ status: "cancelled", note: `Legacy Stripe order cancelled: ${reason} (Manual refund required if paid)` });
+    order.statusHistory.push({
+      status: "cancelled",
+      note: `Legacy Stripe order cancelled: ${reason} (Manual refund required if paid)`,
+    });
   } else {
     order.orderStatus = "cancelled";
     order.statusHistory.push({ status: "cancelled", note: reason });
   }
 
+  // Cancel ALL active forward Shiprocket shipments AFTER payment refund succeeds
+  for (const sh of activeShipments) {
+    await cancelShiprocketShipmentIfActive(sh, sourceLabel);
+  }
+
+  // Clear stale tracking fields so customer never sees "Your Order is on the Way!" after cancelling
+  order.trackingNumber = "";
+  order.trackingUrl = "";
+  order.shippingPlatform = "";
+  order.shippingPlatformLabel = "";
+  order.trackingAssignedAt = null;
+
+  // Restore inventory AFTER refund succeeds
   await restoreStockForItems(order.items);
 
-  // Void child suborders and associated payouts
-  const adminCancelChildSubOrders = await SubOrder.find({ parentOrder: order._id });
-  for (const child of adminCancelChildSubOrders) {
-    child.orderStatus = "cancelled";
+  // Unlock single-use coupon so customer can reuse it
+  if (order.couponCode && typeof releaseCoupon === "function") {
+    await releaseCoupon(order.couponCode, order.user);
+  }
+
+  // Void child SubOrders, clear their stale tracking, and void associated seller payouts
+  const childSubOrders = (await SubOrder.find({ parentOrder: order._id })) || [];
+  for (const child of childSubOrders) {
+    child.orderStatus = order.orderStatus;
+    if (order.paymentStatus === "refunded") {
+      child.paymentStatus = "refunded";
+    }
+    child.cancelReason = reason;
+    child.trackingNumber = "";
+    child.trackingUrl = "";
+    child.shippingPlatform = "";
+    child.shippingPlatformLabel = "";
+    child.trackingAssignedAt = null;
     await handleSubOrderCancellation({ subOrder: child, reason });
     await child.save();
   }
@@ -437,26 +555,81 @@ const adminCancelOrder = asyncHandler(async (req, res) => {
   order.cancelReason = reason;
   await order.save();
 
+  const notifTitle =
+    isAdminAction || ((isAdmin || isSeller) && !isOwner)
+      ? "Order Cancelled"
+      : order.orderStatus === "refunded"
+      ? "Order Cancelled & Refund Initiated"
+      : "Order Cancelled";
+  const notifMsg =
+    order.orderStatus === "refunded"
+      ? `Your order ${order.orderNumber} has been cancelled and a full refund has been initiated. Reason: ${reason}`
+      : `Your order ${order.orderNumber} has been cancelled. Reason: ${reason}`;
+
   await Notification.create({
     user: order.user,
-    title: "Order Cancelled by Admin",
-    message: `Your order ${order.orderNumber} was cancelled by administration. Reason: ${reason}`,
+    title: notifTitle,
+    message: notifMsg,
     type: "order",
     link: `/dashboard/orders/${order._id}`,
   }).catch(() => {});
 
   await emailCustomerOrderCancelled(order, reason).catch((err) =>
-    console.error("[EmailService] Admin cancellation email error:", err.message)
+    console.error("[EmailService] Order cancellation email error:", err.message)
   );
 
-  return sendSuccess(res, 200, "Order cancelled by admin successfully", order);
+  return order;
+};
+
+// @desc    Cancel an order (Customer or Admin/Seller)
+// @route   PUT /api/orders/:id/cancel or POST /api/orders/:id/cancel-request
+// @access  Private
+const cancelOrder = asyncHandler(async (req, res) => {
+  const order = await executeOrderCancellation({
+    rawId: req.params.id,
+    reqUser: req.user,
+    reasonInput: req.body?.reason,
+    sourceLabel: "[Shiprocket]",
+    isAdminAction: false,
+  });
+
+  return sendSuccess(
+    res,
+    200,
+    order.orderStatus === "refunded"
+      ? "Order cancelled and Razorpay refund initiated successfully"
+      : "Order cancelled successfully",
+    order
+  );
+});
+
+// @desc    Admin / Seller cancel order
+// @route   POST /api/orders/:id/admin-cancel
+// @access  Private/Seller/Admin
+const adminCancelOrder = asyncHandler(async (req, res) => {
+  const order = await executeOrderCancellation({
+    rawId: req.params.id,
+    reqUser: req.user,
+    reasonInput: req.body?.reason,
+    sourceLabel: "[Shiprocket Admin]",
+    isAdminAction: true,
+  });
+
+  return sendSuccess(
+    res,
+    200,
+    order.orderStatus === "refunded"
+      ? "Order cancelled and Razorpay refund initiated successfully"
+      : "Order cancelled successfully",
+    order
+  );
 });
 
 // @desc    Customer requests return or exchange
 // @route   POST /api/orders/:id/return-request
 // @access  Private
 const returnRequest = asyncHandler(async (req, res) => {
-  const { reason, isExchange, exchangeDetails } = req.body;
+  const { reason, isExchange, exchangeDetails, returnPayoutDetails } = req.body;
 
   const order = await Order.findById(req.params.id);
   if (!order) throw ApiError.notFound("Order not found");
@@ -486,11 +659,37 @@ const returnRequest = asyncHandler(async (req, res) => {
     throw ApiError.badRequest("Please provide a reason for the return or exchange");
   }
 
+  // For COD return & refund (not exchange), require UPI ID or Bank details so admin can transfer the refund
+  const cleanedPayout = {
+    upiId: String(returnPayoutDetails?.upiId || "").trim(),
+    accountHolderName: String(returnPayoutDetails?.accountHolderName || "").trim(),
+    accountNumber: String(returnPayoutDetails?.accountNumber || "").trim(),
+    ifscCode: String(returnPayoutDetails?.ifscCode || "").trim().toUpperCase(),
+  };
+
+  if (!Boolean(isExchange) && order.paymentMethod === "cod") {
+    const hasValidUpi = /^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(cleanedPayout.upiId);
+    const hasValidBank =
+      cleanedPayout.accountHolderName.length >= 2 &&
+      /^\d{6,20}$/.test(cleanedPayout.accountNumber) &&
+      /^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanedPayout.ifscCode);
+
+    if (!hasValidUpi && !hasValidBank) {
+      throw ApiError.badRequest(
+        "For Cash on Delivery returns, please provide a valid UPI ID (e.g. name@upi) or complete Bank Account + IFSC details to receive your refund."
+      );
+    }
+  }
+
   order.returnStatus = "Requested";
   order.returnReason = reason;
+  order.returnRejectionReason = "";
   order.isExchange = Boolean(isExchange);
   if (exchangeDetails) {
     order.exchangeDetails = exchangeDetails;
+  }
+  if (cleanedPayout.upiId || cleanedPayout.accountNumber) {
+    order.returnPayoutDetails = cleanedPayout;
   }
 
   order.statusHistory.push({
@@ -511,117 +710,344 @@ const returnRequest = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, `${isExchange ? "Exchange" : "Return"} request submitted successfully`, order);
 });
 
-// @desc    Admin approves return & schedules Delhivery reverse pickup
+// @desc    Admin approves return & schedules Shiprocket reverse pickup
 // @route   POST /api/orders/:id/approve-return
 // @access  Private/Admin
 const approveReturn = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
   const order = await Order.findById(targetOrderId);
   if (!order) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(order, req.user);
 
   if (order.returnStatus !== "Requested") {
     throw ApiError.badRequest("No pending return request to approve for this order");
   }
 
-  const pickupWarehouse = req.body.pickupWarehouseName || process.env.DELHIVERY_PICKUP_LOCATION || "Primary Warehouse";
-  const warehousePin = req.body.warehousePincode || process.env.DELHIVERY_WAREHOUSE_PINCODE || "110001";
+  const sellerProfile = await resolveSellerLogisticsProfile({
+    order,
+    fallbackUser: req.user,
+  });
 
-  const reversePayload = {
-    name: order.shippingAddress.fullName,
-    add: `${order.shippingAddress.addressLine1} ${order.shippingAddress.addressLine2 || ""}`.trim(),
-    pin: order.shippingAddress.postalCode,
-    city: order.shippingAddress.city,
-    state: order.shippingAddress.state,
-    country: order.shippingAddress.country || "India",
-    phone: order.shippingAddress.phone,
-    order: `${order.orderNumber}-RET`,
-    payment_mode: "Pickup",
-    return_pin: warehousePin,
-    pickup_location: {
-      name: pickupWarehouse,
-    },
-    products_desc: order.items.map((i) => i.name).join(", "),
-    total_amount: order.totalPrice,
-    cod_amount: 0,
-  };
+  const pickupWarehouse =
+    req.body.pickupWarehouseName ||
+    sellerProfile.pickupLocation ||
+    shiprocketService.defaultPickupLocation;
+  const warehousePin =
+    req.body.warehousePincode ||
+    sellerProfile.warehouseOptions?.warehousePincode ||
+    shiprocketService.defaultWarehousePincode;
 
-  // Delhivery reverse pickup dispatch paused — assigning standard return waybill
-  const waybillNumber = `REV-${Date.now()}`;
-  /*
+  const reversePayload = shiprocketService.buildReturnOrderPayload(order, {
+    ...sellerProfile.warehouseOptions,
+    ...(req.body || {}),
+    warehousePincode: warehousePin,
+  });
+
+  let srOrderId = null;
+  let srShipmentId = null;
+  let waybillNumber = shiprocketService.isEnabled() ? null : `REV-SR-${Date.now()}`;
+  let courierName = "Shiprocket";
   let reversePickupResult = null;
-  try {
-    reversePickupResult = await delhiveryService.createReversePickup(reversePayload);
-    if (reversePickupResult?.packages && reversePickupResult.packages.length > 0) {
-      waybillNumber = reversePickupResult.packages[0].waybill;
+  let pickupScheduledDate = "";
+
+  if (shiprocketService.isEnabled()) {
+    try {
+      reversePickupResult = await shiprocketService.createReturnOrder(reversePayload);
+      srOrderId = reversePickupResult?.order_id ? Number(reversePickupResult.order_id) : null;
+      srShipmentId = reversePickupResult?.shipment_id ? Number(reversePickupResult.shipment_id) : null;
+      if (!srOrderId && !srShipmentId) {
+        throw ApiError.internal(
+          reversePickupResult?.message || "Shiprocket rejected reverse return creation"
+        );
+      }
+      waybillNumber = reversePickupResult?.awb_code
+        ? String(reversePickupResult.awb_code).trim()
+        : null;
+      courierName = reversePickupResult?.courier_name || "Shiprocket";
+
+      if (!waybillNumber && srShipmentId) {
+        const awbRes = await shiprocketService.assignAwb({ shipmentId: srShipmentId }).catch(() => null);
+        const awbData = awbRes?.response?.data || awbRes?.data || awbRes || {};
+        if (awbData?.awb_code && awbRes?.awb_assign_status !== 0) {
+          waybillNumber = String(awbData.awb_code).trim();
+          courierName = awbData.courier_name || courierName;
+        }
+      }
+
+      if (waybillNumber && srShipmentId && shiprocketService.isAutoPickupEnabled()) {
+        const pickRes = await shiprocketService.generatePickup([srShipmentId]).catch(() => null);
+        pickupScheduledDate = pickRes?.response?.pickup_scheduled_date || "";
+      }
+    } catch (srErr) {
+      console.error("[Shiprocket] Reverse pickup error:", srErr.response?.data || srErr.message);
+      if (srErr instanceof ApiError) throw srErr;
+      throw ApiError.internal(`Shiprocket reverse pickup failed: ${srErr.message}`);
     }
-  } catch (delhiveryErr) {
-    console.error("[Delhivery] Reverse pickup error:", delhiveryErr.response?.data || delhiveryErr.message);
   }
-  */
 
   // Create reverse Shipment record
   const returnShipment = new Shipment({
     order: order._id,
-    vendor: req.user?._id || order.user,
+    vendor: sellerProfile.sellerId || req.user?._id || order.user,
+    direction: "reverse",
+    provider: "shiprocket",
+    channelOrderId: reversePayload.order_id,
+    shiprocketOrderId: srOrderId,
+    shiprocketShipmentId: srShipmentId,
     pickupWarehouseName: pickupWarehouse,
     waybillNumber,
+    courierName,
+    courier: courierName,
     paymentMode: "Pickup",
-    status: "Manifested",
-    isTest: process.env.DELHIVERY_ENV !== "production",
-    courier: "delhivery",
+    dimensions: shiprocketService.extractPackageMetrics(order, req.body || {}),
+    pickupScheduledDate,
+    trackingUrl: waybillNumber ? `https://shiprocket.co/tracking/${encodeURIComponent(waybillNumber)}` : "",
+    status: pickupScheduledDate ? "Pickup Scheduled" : waybillNumber ? "AWB Assigned" : "Created",
+    isTest: !shiprocketService.isEnabled(),
   });
   await returnShipment.save();
 
   order.returnStatus = "Approved";
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
   order.statusHistory.push({
     status: order.orderStatus,
-    note: `Return approved by admin. Reverse pickup scheduled with waybill: ${waybillNumber}`,
+    note: waybillNumber
+      ? `Return approved by admin. Reverse pickup scheduled via Shiprocket (AWB: ${waybillNumber})`
+      : `Return approved by admin. Reverse return order created in Shiprocket (Order ID: ${srOrderId})`,
   });
   await order.save();
 
   await Notification.create({
     user: order.user,
     title: "Return Request Approved",
-    message: `Your return request for order ${order.orderNumber} has been approved. Courier pickup AWB: ${waybillNumber}.`,
+    message: waybillNumber
+      ? `Your return request for order ${order.orderNumber} has been approved. Courier pickup AWB: ${waybillNumber}.`
+      : `Your return request for order ${order.orderNumber} has been approved and pickup is being scheduled.`,
     type: "order",
     link: `/dashboard/orders/${order._id}`,
   }).catch(() => {});
 
   await emailCustomerOrderStatusUpdate(order, {
     newStatus: order.orderStatus,
-    note: `Return approved. Courier reverse pickup AWB: ${waybillNumber}`,
+    note: waybillNumber
+      ? `Return approved. Courier reverse pickup AWB: ${waybillNumber}`
+      : `Return approved. Shiprocket reverse pickup is being arranged.`,
   }).catch((err) => console.error("[EmailService] Return approval email error:", err.message));
 
   return sendSuccess(res, 200, "Return approved and reverse pickup scheduled successfully", {
     order,
     shipment: returnShipment,
-    delhivery: null,
+    shiprocket: reversePickupResult,
   });
 });
 
-// @desc    Admin processes exchange and generates replacement order
+// @desc    Admin/Seller rejects return or exchange request
+// @route   POST /api/orders/:id/reject-return
+// @access  Private/Seller/Admin
+const rejectReturn = asyncHandler(async (req, res) => {
+  const targetOrderId = await resolveParentOrderId(req.params.id);
+  const order = await Order.findById(targetOrderId);
+  if (!order) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(order, req.user);
+
+  if (order.returnStatus !== "Requested") {
+    throw ApiError.badRequest("Only pending return requests can be rejected");
+  }
+
+  const reason = String(req.body?.reason || "Return request did not meet eligibility criteria").trim();
+  order.returnStatus = "Rejected";
+  order.returnRejectionReason = reason;
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+  order.statusHistory.push({
+    status: order.orderStatus,
+    note: `Return request rejected: ${reason}`,
+  });
+  await order.save();
+
+  await Notification.create({
+    user: order.user,
+    title: "Return Request Rejected",
+    message: `Your return request for order ${order.orderNumber} was declined. Reason: ${reason}`,
+    type: "order",
+    link: `/dashboard/orders/${order._id}`,
+  }).catch(() => {});
+
+  await emailCustomerOrderStatusUpdate(order, {
+    newStatus: order.orderStatus,
+    note: `Return request declined: ${reason}`,
+  }).catch((err) => console.error("[EmailService] Return rejection email error:", err.message));
+
+  return sendSuccess(res, 200, "Return request rejected", { order });
+});
+
+// @desc    Admin/Seller completes return inspection, restores stock, voids payout, and issues refund
+// @route   POST /api/orders/:id/complete-return-refund
+// @access  Private/Seller/Admin
+const completeReturnRefund = asyncHandler(async (req, res) => {
+  const targetOrderId = await resolveParentOrderId(req.params.id);
+  const initialOrder = await Order.findById(targetOrderId);
+  if (!initialOrder) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(initialOrder, req.user);
+
+  if (initialOrder.isExchange) {
+    throw ApiError.badRequest("This is an exchange request. Use Process Exchange instead.");
+  }
+
+  if (!["Approved", "Picked Up", "Returned"].includes(initialOrder.returnStatus)) {
+    throw ApiError.badRequest("Return must be approved, picked up, or returned to warehouse before issuing refund");
+  }
+
+  const refundReference = String(req.body?.refundReference || "").trim();
+  const noteText = String(req.body?.note || "").trim();
+
+  if (initialOrder.paymentMethod === "cod" && !refundReference) {
+    throw ApiError.badRequest(
+      "Please enter the UPI or Bank UTR reference number before marking this COD return as refunded."
+    );
+  }
+
+  // Atomically claim cancellationClaimedAt so double-clicks and concurrent Razorpay refund webhooks never double-refund or double-restore stock
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: initialOrder._id,
+      cancellationClaimedAt: null,
+      returnStatus: { $in: ["Approved", "Picked Up", "Returned"] },
+    },
+    { $set: { cancellationClaimedAt: new Date() } },
+    { new: true }
+  );
+
+  if (!order) {
+    throw ApiError.badRequest("Return refund is already completed or currently in progress");
+  }
+
+  if (
+    order.paymentMethod === "razorpay" &&
+    order.isPaid &&
+    order.payment?.razorpayPaymentId &&
+    order.paymentStatus !== "refunded"
+  ) {
+    const refundAmountPaise =
+      order.payment.amount || Math.round((Number(order.totalPrice) || 0) * 100);
+    try {
+      const refund = await refundPayment({
+        paymentId: order.payment.razorpayPaymentId,
+        amountPaise: refundAmountPaise,
+        reason: noteText || `Return refund for order ${order.orderNumber}`,
+        orderId: order._id,
+      });
+      if (!order.payment.refunds) order.payment.refunds = [];
+      order.payment.refunds.push({
+        refundId: refund?.id,
+        amount: refundAmountPaise,
+        status: refund?.status || "processed",
+        method: "razorpay",
+      });
+    } catch (err) {
+      if (typeof Order.findByIdAndUpdate === "function") {
+        await Promise.resolve(
+          Order.findByIdAndUpdate(order._id, { $set: { cancellationClaimedAt: null } })
+        ).catch(() => {});
+      }
+      order.cancellationClaimedAt = null;
+      throw ApiError.internal("Razorpay return refund failed: " + (err?.error?.description || err.message));
+    }
+  } else if (order.paymentMethod === "cod") {
+    if (!order.payment) order.payment = {};
+    if (!order.payment.refunds) order.payment.refunds = [];
+    order.payment.refunds.push({
+      refundId: refundReference,
+      amount: Math.round((Number(order.totalPrice) || 0) * 100),
+      status: "processed",
+      method: "manual_cod",
+      reference: refundReference,
+    });
+  }
+
+  await restoreStockForItems(order.items);
+
+  const childSubOrders = await SubOrder.find({ parentOrder: order._id });
+  for (const child of childSubOrders) {
+    child.orderStatus = "refunded";
+    child.paymentStatus = "refunded";
+    child.returnStatus = "Refunded";
+    await handleSubOrderCancellation({
+      subOrder: child,
+      reason: noteText || "Return completed and refunded",
+    });
+    await child.save();
+  }
+
+  order.returnStatus = "Refunded";
+  order.orderStatus = "refunded";
+  order.paymentStatus = "refunded";
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
+  order.statusHistory.push({
+    status: "refunded",
+    note: refundReference
+      ? `Return completed & refunded (Ref: ${refundReference})`
+      : noteText || "Return completed, stock restored, and refund issued",
+  });
+  await order.save();
+
+  await Notification.create({
+    user: order.user,
+    title: "Return Refund Issued",
+    message: `Your return for order ${order.orderNumber} is complete and your refund has been issued.`,
+    type: "order",
+    link: `/dashboard/orders/${order._id}`,
+  }).catch(() => {});
+
+  await emailCustomerOrderStatusUpdate(order, {
+    newStatus: "refunded",
+    note: refundReference
+      ? `Return completed & refund issued (Ref: ${refundReference})`
+      : "Return completed and refund issued to your original payment method.",
+  }).catch((err) => console.error("[EmailService] Return refund email error:", err.message));
+
+  return sendSuccess(res, 200, "Return completed and refund processed successfully", { order });
+});
+
+// @desc    Admin processes exchange and generates replacement order + seller SubOrders + auto-ships
 // @route   POST /api/orders/:id/process-exchange
 // @access  Private/Admin
 const processExchange = asyncHandler(async (req, res) => {
   const targetOrderId = await resolveParentOrderId(req.params.id);
-  const order = await Order.findById(targetOrderId);
-  if (!order) throw ApiError.notFound("Order not found");
+  const initialOrder = await Order.findById(targetOrderId);
+  if (!initialOrder) throw ApiError.notFound("Order not found");
+  await assertSellerOwnsOrder(initialOrder, req.user);
 
-  if (!order.isExchange) {
+  if (!initialOrder.isExchange) {
     throw ApiError.badRequest("This order was not requested as an exchange");
   }
 
-  if (!["Approved", "Picked Up", "Returned"].includes(order.returnStatus)) {
+  if (!["Approved", "Picked Up", "Returned"].includes(initialOrder.returnStatus)) {
     throw ApiError.badRequest("Return must be approved or picked up before processing exchange");
+  }
+
+  // Atomically claim exchange transition so double-clicks cannot spawn duplicate replacement orders/shipments
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: initialOrder._id,
+      isExchange: true,
+      returnStatus: { $in: ["Approved", "Picked Up", "Returned"] },
+    },
+    { $set: { returnStatus: "Exchanged" } },
+    { new: true }
+  );
+
+  if (!order) {
+    throw ApiError.badRequest("Exchange has already been processed or is in progress");
   }
 
   order.returnStatus = "Exchanged";
 
-  // Create zero-dollar replacement order
+  // Create zero-dollar replacement order preserving seller attribution
   const replacementOrderNumber =
     "NC-EXC-" + Date.now().toString(36).toUpperCase() + "-" + Math.floor(1000 + Math.random() * 9000);
 
-  const replacementItems = req.body.items || order.items.map((item) => ({
+  const rawItems = Array.isArray(req.body.items) && req.body.items.length > 0 ? req.body.items : order.items;
+  const replacementItems = rawItems.map((item, idx) => ({
     product: item.product,
     variantId: item.variantId,
     name: item.name,
@@ -630,6 +1056,7 @@ const processExchange = asyncHandler(async (req, res) => {
     color: item.color,
     size: item.size,
     quantity: item.quantity,
+    seller: item.seller || order.items?.[idx]?.seller || order.items?.[0]?.seller || null,
   }));
 
   const replacementOrder = new Order({
@@ -637,7 +1064,8 @@ const processExchange = asyncHandler(async (req, res) => {
     user: order.user,
     items: replacementItems,
     shippingAddress: order.shippingAddress,
-    paymentMethod: order.paymentMethod,
+    paymentMethod: "razorpay",
+    paymentStatus: "captured",
     totalPrice: 0,
     itemsPrice: 0,
     taxPrice: 0,
@@ -656,6 +1084,63 @@ const processExchange = asyncHandler(async (req, res) => {
 
   await replacementOrder.save();
 
+  // Create seller SubOrder(s) so sellers see and track the replacement order
+  try {
+    const sellerItemsMap = new Map();
+    for (const item of replacementItems) {
+      const key = item.seller ? String(item.seller) : "default_seller";
+      if (!sellerItemsMap.has(key)) sellerItemsMap.set(key, []);
+      sellerItemsMap.get(key).push(item);
+    }
+
+    let fallbackSellerId = req.user?._id || null;
+    if (!fallbackSellerId && mongoose.connection?.readyState === 1) {
+      const adminUser = await User.findOne({ role: "admin" }).select("_id").lean().catch(() => null);
+      fallbackSellerId = adminUser?._id || order.user;
+    }
+
+    const createdSubOrderIds = [];
+    let subIdx = 1;
+    for (const [sellerKey, sellerItems] of sellerItemsMap.entries()) {
+      const resolvedSeller = sellerKey !== "default_seller" ? sellerKey : fallbackSellerId;
+      if (!resolvedSeller) continue;
+      const subOrder = await SubOrder.create({
+        parentOrder: replacementOrder._id,
+        subOrderNumber: `${replacementOrder.orderNumber}-S${String(subIdx++).padStart(2, "0")}`,
+        seller: resolvedSeller,
+        customer: order.user,
+        items: sellerItems,
+        shippingAddress: order.shippingAddress,
+        paymentMethod: "razorpay",
+        paymentStatus: "captured",
+        itemsPrice: 0,
+        taxPrice: 0,
+        shippingPrice: 0,
+        discountAmount: 0,
+        totalPrice: 0,
+        commissionRate: 0,
+        commissionAmount: 0,
+        gstOnCommission: 0,
+        tcsAmount: 0,
+        sellerEarnings: 0,
+        payoutStatus: "paid",
+        orderStatus: "processing",
+        statusHistory: [
+          { status: "processing", note: `Exchange replacement sub-order for ${order.orderNumber}` },
+        ],
+      });
+      if (subOrder?._id) createdSubOrderIds.push(subOrder._id);
+    }
+
+    if (createdSubOrderIds.length > 0) {
+      replacementOrder.hasSubOrders = true;
+      replacementOrder.subOrders = createdSubOrderIds;
+      await replacementOrder.save();
+    }
+  } catch (subErr) {
+    console.warn("[Exchange] SubOrder creation warning:", subErr.message);
+  }
+
   // Deduct stock for replacement items if available
   try {
     await deductStockForItems(replacementOrder.items);
@@ -663,6 +1148,12 @@ const processExchange = asyncHandler(async (req, res) => {
     console.warn("[Exchange] Note: Stock deduction for replacement items skipped/failed:", stockErr.message);
   }
 
+  // Automatically ship replacement order via Shiprocket (non-blocking)
+  await autoFulfillPlacedOrder(replacementOrder, req.user).catch((err) =>
+    console.warn("[Exchange] Auto-ship warning:", err.message)
+  );
+
+  if (!Array.isArray(order.statusHistory)) order.statusHistory = [];
   order.statusHistory.push({
     status: order.orderStatus,
     note: `Exchange processed. Replacement order ${replacementOrder.orderNumber} generated.`,
@@ -718,7 +1209,9 @@ const getAllOrders = asyncHandler(async (req, res) => {
       const parentIds = subOrders.map((so) => so.parentOrder).filter(Boolean);
       if (parentIds.length > 0) {
         const parents = await Order.find({ _id: { $in: parentIds } })
-          .select("orderNumber returnStatus returnReason isExchange exchangeDetails")
+          .select(
+            "orderNumber returnStatus returnReason returnRejectionReason returnPayoutDetails isExchange exchangeDetails cancelReason payment paymentMethod paymentStatus isPaid"
+          )
           .lean();
         parentReturnMap = new Map(parents.map((p) => [String(p._id), p]));
       }
@@ -734,8 +1227,15 @@ const getAllOrders = asyncHandler(async (req, res) => {
         obj.parentOrderNumber = parent.orderNumber;
         obj.returnStatus = parent.returnStatus;
         obj.returnReason = parent.returnReason;
+        obj.returnRejectionReason = parent.returnRejectionReason || "";
+        obj.returnPayoutDetails = parent.returnPayoutDetails || null;
         obj.isExchange = parent.isExchange;
         obj.exchangeDetails = parent.exchangeDetails;
+        obj.cancelReason = parent.cancelReason || obj.cancelReason || "";
+        obj.payment = parent.payment || null;
+        obj.paymentMethod = parent.paymentMethod || obj.paymentMethod;
+        obj.paymentStatus = parent.paymentStatus || obj.paymentStatus;
+        obj.isPaid = Boolean(parent.isPaid);
       }
       return obj;
     });
@@ -775,6 +1275,30 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   const { status, note, trackingNumber } = req.body;
   const isSeller = req.user.role === "seller";
 
+  // Route any cancellation or refund dropdown action through the full Shiprocket + Razorpay + Stock + Payout cancellation engine
+  if (status && ["cancelled", "refunded"].includes(status)) {
+    const targetOrderId = await resolveParentOrderId(req.params.id);
+    const currentOrder = await Order.findById(targetOrderId);
+    if (!currentOrder) throw ApiError.notFound("Order not found");
+    assertForwardStatusTransition(currentOrder.orderStatus, status);
+
+    const cancelledOrder = await executeOrderCancellation({
+      rawId: targetOrderId,
+      reqUser: req.user,
+      reasonInput: note,
+      sourceLabel: isSeller ? "[Shiprocket Seller]" : "[Shiprocket Admin]",
+      isAdminAction: true,
+    });
+    return sendSuccess(
+      res,
+      200,
+      cancelledOrder.orderStatus === "refunded"
+        ? "Order cancelled and Razorpay refund initiated successfully"
+        : "Order cancelled successfully",
+      cancelledOrder
+    );
+  }
+
   // If seller is updating, find and update their specific SubOrder
   if (isSeller) {
     const subQuery = mongoose.isValidObjectId(req.params.id)
@@ -790,6 +1314,9 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       subOrder.orderStatus = status;
       subOrder.statusHistory.push({ status, note: note || `Updated by seller` });
       if (status === "delivered") {
+        if (subOrder.paymentMethod === "cod") {
+          subOrder.paymentStatus = "captured";
+        }
         await handleSubOrderDelivery({ subOrder });
       } else if (["cancelled", "refunded"].includes(status)) {
         await handleSubOrderCancellation({ subOrder, reason: note });
@@ -821,6 +1348,11 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
           parentOrder.orderStatus = "delivered";
           parentOrder.isDelivered = true;
           parentOrder.deliveredAt = new Date();
+          if (parentOrder.paymentMethod === "cod" && !parentOrder.isPaid) {
+            parentOrder.isPaid = true;
+            parentOrder.paidAt = new Date();
+            parentOrder.paymentStatus = "captured";
+          }
           parentOrder.statusHistory.push({ status: "delivered", note: "All seller packages delivered" });
           parentDirty = true;
         } else if (allShipped && !["shipped", "delivered"].includes(parentOrder.orderStatus)) {
@@ -885,9 +1417,17 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if (status === "delivered") {
     order.isDelivered = true;
     order.deliveredAt = new Date();
+    if (order.paymentMethod === "cod" && !order.isPaid) {
+      order.isPaid = true;
+      order.paidAt = new Date();
+      order.paymentStatus = "captured";
+    }
     const deliveredChildren = await SubOrder.find({ parentOrder: order._id });
     for (const child of deliveredChildren) {
       child.orderStatus = "delivered";
+      if (child.paymentMethod === "cod") {
+        child.paymentStatus = "captured";
+      }
       await handleSubOrderDelivery({ subOrder: child });
       await child.save();
     }
@@ -917,14 +1457,19 @@ const getShipmentPlatforms = asyncHandler(async (req, res) => {
 // @access  Private/Seller
 const previewShipmentEmail = asyncHandler(async (req, res) => {
   let order = null;
+  let matchedSub = false;
   if (req.user.role === "seller") {
     order = await SubOrder.findOne({
       $or: [{ _id: req.params.id }, { subOrderNumber: req.params.id }],
       seller: req.user._id,
     });
+    if (order) matchedSub = true;
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !matchedSub) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -962,6 +1507,10 @@ const previewShipmentEmail = asyncHandler(async (req, res) => {
 });
 
 const applyShipmentFieldsToOrder = (order, body) => {
+  if (["cancelled", "refunded"].includes(order.orderStatus)) {
+    throw ApiError.badRequest(`Cannot assign shipment tracking to a ${order.orderStatus} order`);
+  }
+
   const trackingNumber = String(body.trackingNumber || "").trim();
   if (!trackingNumber) {
     throw ApiError.badRequest("Tracking / AWB number is required");
@@ -1016,6 +1565,9 @@ const saveOrderShipment = asyncHandler(async (req, res) => {
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !isSubOrder) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1060,6 +1612,9 @@ const notifyOrderShipment = asyncHandler(async (req, res) => {
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user.role === "seller" && !isSubOrder) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1136,14 +1691,19 @@ const notifyOrderShipment = asyncHandler(async (req, res) => {
 // @access  Private/Seller
 const sendTrackingEmail = asyncHandler(async (req, res) => {
   let order = null;
+  let matchedSub = false;
   if (req.user?.role === "seller") {
     order = await SubOrder.findOne({
       $or: [{ _id: req.params.id }, { subOrderNumber: req.params.id }],
       seller: req.user._id,
     });
+    if (order) matchedSub = true;
   }
   if (!order) {
     order = await Order.findById(req.params.id);
+    if (order && req.user?.role === "seller" && !matchedSub) {
+      await assertSellerOwnsOrder(order, req.user);
+    }
   }
   if (!order) throw ApiError.notFound("Order not found");
 
@@ -1258,6 +1818,8 @@ module.exports = {
   adminCancelOrder,
   returnRequest,
   approveReturn,
+  rejectReturn,
+  completeReturnRefund,
   processExchange,
   getAllOrders,
   updateOrderStatus,
