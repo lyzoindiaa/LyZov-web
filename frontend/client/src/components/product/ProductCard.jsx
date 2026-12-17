@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Heart, ShoppingBag, Pause } from "lucide-react";
+import { Heart, ShoppingBag, Pause, Minus, Plus } from "lucide-react";
 import { useDispatch, useSelector } from "react-redux";
 import { toggleWishlistItem } from "../../features/wishlist/wishlistSlice";
-import { addToCart } from "../../features/cart/cartSlice";
+import { addToCart, updateCartItem, removeCartItem } from "../../features/cart/cartSlice";
 import { formatCurrency } from "../../utils/formatters";
 import { toast } from "react-toastify";
 import LazyImage from "../common/LazyImage";
@@ -13,9 +13,18 @@ const ProductCard = ({ product }) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const wishlistProducts = useSelector((state) => state.wishlist.products);
+  const cartItems = useSelector((state) => state.cart.items);
   const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
 
   const isWished = Boolean(wishlistProducts?.some?.((p) => (p?._id || p) === product._id));
+  const cartItem = useMemo(
+    () =>
+      cartItems?.find?.((item) => {
+        const pid = typeof item.product === "object" && item.product !== null ? item.product._id : item.product;
+        return String(pid) === String(product._id);
+      }) || null,
+    [cartItems, product._id]
+  );
   const productImages = useMemo(
     () => (product.images || []).map((img) => img?.url).filter(Boolean),
     [product.images]
@@ -63,6 +72,24 @@ const ProductCard = ({ product }) => {
     }
     if (isOutOfStock) return;
     dispatch(addToCart({ productId: product._id, quantity: 1 }));
+  };
+
+  const handleIncreaseQty = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!cartItem) return;
+    dispatch(updateCartItem({ itemId: cartItem._id, quantity: cartItem.quantity + 1 }));
+  };
+
+  const handleDecreaseQty = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!cartItem) return;
+    if (cartItem.quantity <= 1) {
+      dispatch(removeCartItem(cartItem._id));
+    } else {
+      dispatch(updateCartItem({ itemId: cartItem._id, quantity: cartItem.quantity - 1 }));
+    }
   };
 
   return (
@@ -179,6 +206,34 @@ const ProductCard = ({ product }) => {
           <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-purple-950/50 text-slate-500 text-[11px] font-semibold shrink-0">
             Out
           </span>
+        ) : cartItem ? (
+          <div
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className="inline-flex items-center rounded-lg bg-[#5B2D90] text-white shrink-0 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={handleDecreaseQty}
+              aria-label="Decrease quantity"
+              className="px-2 py-1.5 hover:bg-[#4A2376] bg-transparent text-white border-none cursor-pointer flex items-center justify-center transition-colors"
+            >
+              <Minus size={12} strokeWidth={2.5} />
+            </button>
+            <span className="px-1.5 text-[11px] sm:text-xs font-bold tabular-nums min-w-[1.25rem] text-center">
+              {cartItem.quantity}
+            </span>
+            <button
+              type="button"
+              onClick={handleIncreaseQty}
+              aria-label="Increase quantity"
+              className="px-2 py-1.5 hover:bg-[#4A2376] bg-transparent text-white border-none cursor-pointer flex items-center justify-center transition-colors"
+            >
+              <Plus size={12} strokeWidth={2.5} />
+            </button>
+          </div>
         ) : (
           <button
             type="button"

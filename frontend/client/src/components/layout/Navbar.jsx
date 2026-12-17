@@ -159,8 +159,8 @@ const Navbar = () => {
   }, [location.pathname, urlParams]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
+    document.documentElement.classList.toggle("dark", isAuthenticated && theme === "dark");
+  }, [theme, isAuthenticated]);
 
   useEffect(() => {
     categoryService
