@@ -5,6 +5,7 @@ const Shipment = require("../models/Shipment");
 const Order = require("../models/Order");
 const SubOrder = require("../models/SubOrder");
 const User = require("../models/User");
+const Product = require("../models/Product");
 const Notification = require("../models/Notification");
 const {
   emailCustomerOrderStatusUpdate,
@@ -743,6 +744,65 @@ exports.autoFulfillPlacedOrder = async (orderInput, customerUser = null) => {
   }
 };
 
+const isValidIndianPin = (val) => /^[1-9][0-9]{5}$/.test(String(val || "").trim());
+
+/**
+ * Resolves the pickup pincode for delivery availability / rate estimation:
+ * explicit pickupPostcode > orderTarget seller > product/items seller > active seller > global fallback.
+ */
+async function resolveSellerPickupPostcode({
+  explicitPickupPostcode,
+  productId,
+  items,
+  orderTarget,
+} = {}) {
+  if (isValidIndianPin(explicitPickupPostcode)) {
+    return String(explicitPickupPostcode).trim();
+  }
+
+  if (mongoose.connection?.readyState === 1) {
+    try {
+      const orderSellerId = orderTarget?.seller?._id || orderTarget?.seller;
+      if (orderSellerId) {
+        const seller = await User.findById(orderSellerId)
+          .select("sellerProfile.businessAddress.postalCode")
+          .lean();
+        const pin = seller?.sellerProfile?.businessAddress?.postalCode;
+        if (isValidIndianPin(pin)) return String(pin).trim();
+      }
+
+      const candidateProductId =
+        productId ||
+        (Array.isArray(items) && items.length > 0
+          ? items[0]?.productId || items[0]?.product?._id || items[0]?.product
+          : null);
+
+      if (candidateProductId && mongoose.Types.ObjectId.isValid(String(candidateProductId))) {
+        const prod = await Product.findById(candidateProductId)
+          .select("seller")
+          .populate("seller", "sellerProfile.businessAddress.postalCode")
+          .lean();
+        const pin = prod?.seller?.sellerProfile?.businessAddress?.postalCode;
+        if (isValidIndianPin(pin)) return String(pin).trim();
+      }
+
+      const activeSeller = await User.findOne({
+        role: "seller",
+        isActive: { $ne: false },
+        "sellerProfile.businessAddress.postalCode": { $regex: /^[1-9][0-9]{5}$/ },
+      })
+        .select("sellerProfile.businessAddress.postalCode")
+        .lean();
+      const sellerPin = activeSeller?.sellerProfile?.businessAddress?.postalCode;
+      if (isValidIndianPin(sellerPin)) return String(sellerPin).trim();
+    } catch (err) {
+      console.warn("[Shipping] Failed to resolve seller pickup pincode:", err.message);
+    }
+  }
+
+  return shiprocketService.defaultWarehousePincode;
+}
+
 exports.checkPincode = async (req, res) => {
   try {
     const { pincode } = req.params;
@@ -760,10 +820,15 @@ exports.checkPincode = async (req, res) => {
       });
     }
 
+    const pickupPostcode = await resolveSellerPickupPostcode({
+      explicitPickupPostcode: req.query.pickupPostcode,
+      productId: req.query.productId,
+    });
+
     if (shiprocketService.isEnabled()) {
       const result = await shiprocketService.checkPincodeServiceability(pincode, {
         weightKg: req.query.weight ? Number(req.query.weight) : undefined,
-        pickupPostcode: req.query.pickupPostcode,
+        pickupPostcode,
       });
 
       const best = result.fastestCourier || result.recommendedCourier || result.cheapestCourier;
@@ -778,6 +843,7 @@ exports.checkPincode = async (req, res) => {
         data: {
           serviceable: result.serviceable,
           pincode,
+          pickupPostcode,
           codAvailable: result.codAvailable,
           minRate: result.minRate,
           estimatedDeliveryDate: result.estimatedDeliveryDate,
@@ -797,6 +863,7 @@ exports.checkPincode = async (req, res) => {
       data: {
         serviceable: true,
         pincode,
+        pickupPostcode,
         codAvailable: true,
         minRate: 0,
         estimatedDays: "3-7",
@@ -814,7 +881,7 @@ exports.checkServiceability = async (req, res) => {
   try {
     const body = req.body || {};
     let deliveryPostcode = body.deliveryPostcode || body.pincode;
-    let pickupPostcode = body.pickupPostcode || shiprocketService.defaultWarehousePincode;
+    let pickupPostcode = body.pickupPostcode || "";
     let weightKg = body.weightKg || body.weight || shiprocketService.defaultWeightKg;
     let lengthCm = body.lengthCm || body.length;
     let breadthCm = body.breadthCm || body.breadth;
@@ -830,12 +897,14 @@ exports.checkServiceability = async (req, res) => {
       heightCm = metrics.heightCm;
     }
 
+    let resolvedOrderTarget = null;
     if (body.orderId) {
       const ctx = await resolveOrderContext(body.orderId, req.user || null);
       if (ctx.forbidden) {
         return res.status(403).json({ success: false, message: "Forbidden: you do not own this order" });
       }
       const orderTarget = ctx.subOrder || ctx.order;
+      resolvedOrderTarget = orderTarget;
       if (orderTarget) {
         deliveryPostcode = deliveryPostcode || orderTarget.shippingAddress?.postalCode;
         cod = body.cod !== undefined ? Number(Boolean(body.cod)) : orderTarget.paymentMethod === "cod" ? 1 : 0;
@@ -847,6 +916,13 @@ exports.checkServiceability = async (req, res) => {
         heightCm = metrics.heightCm;
       }
     }
+
+    pickupPostcode = await resolveSellerPickupPostcode({
+      explicitPickupPostcode: pickupPostcode,
+      productId: body.productId,
+      items: body.items,
+      orderTarget: resolvedOrderTarget,
+    });
 
     if (!deliveryPostcode || !/^[1-9][0-9]{5}$/.test(String(deliveryPostcode).trim())) {
       return res.status(400).json({

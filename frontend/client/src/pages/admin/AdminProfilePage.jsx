@@ -47,6 +47,7 @@ const AdminProfilePage = () => {
 
   // Form hooks
   const storeForm = useForm();
+  const addressForm = useForm();
   const kycForm = useForm();
   const bankForm = useForm();
   const passwordForm = useForm();
@@ -62,6 +63,13 @@ const AdminProfilePage = () => {
     user?.name?.trim() &&
     user?.email?.trim() &&
     user?.phone?.trim()
+  );
+
+  const isAddressComplete = Boolean(
+    ba.addressLine1?.trim() &&
+    ba.city?.trim() &&
+    ba.state?.trim() &&
+    /^[1-9][0-9]{5}$/.test(String(ba.postalCode || "").trim())
   );
 
   const isStep2Complete = Boolean(
@@ -96,6 +104,15 @@ const AdminProfilePage = () => {
       phone: user.phone || "",
       businessName: currentSp.businessName || "",
       storeBio: currentSp.storeBio || "",
+    });
+
+    addressForm.reset({
+      addressLine1: currentBa.addressLine1 || "",
+      addressLine2: currentBa.addressLine2 || "",
+      city: currentBa.city || "",
+      state: currentBa.state || "",
+      postalCode: currentBa.postalCode || "",
+      country: currentBa.country || "India",
     });
 
     kycForm.reset({
@@ -312,6 +329,31 @@ const AdminProfilePage = () => {
     }
   };
 
+  const onAddressSubmit = async (data) => {
+    try {
+      const formData = new FormData();
+      formData.append(
+        "businessAddress",
+        JSON.stringify({
+          addressLine1: data.addressLine1.trim(),
+          addressLine2: data.addressLine2 ? data.addressLine2.trim() : "",
+          city: data.city.trim(),
+          state: data.state.trim(),
+          postalCode: data.postalCode.trim(),
+          country: data.country?.trim() || "India",
+        })
+      );
+
+      const res = await userService.updateSellerProfile(formData);
+      if (res.data?.user) dispatch(setUser(res.data.user));
+      else dispatch(fetchCurrentUser());
+
+      toast.success("Pickup address saved! Delivery availability and shipping rates will now use this pincode.");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not save pickup address");
+    }
+  };
+
   const onBankSubmit = async (data) => {
     try {
       const formData = new FormData();
@@ -475,6 +517,24 @@ const AdminProfilePage = () => {
           <Store size={16} />
           <span>1. Store & Contact</span>
           {isStep1Complete ? (
+            <CheckCircle2 size={15} className="text-emerald-500 ml-1" />
+          ) : (
+            <span className="w-2 h-2 rounded-full bg-amber-500 ml-1" title="Incomplete" />
+          )}
+        </button>
+
+        {/* Business / Pickup Address Tab */}
+        <button
+          type="button"
+          onClick={() => setActiveTab("address")}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${activeTab === "address"
+              ? "bg-[var(--accent)] text-white shadow-sm"
+              : "text-stone hover:text-[var(--ink)] hover:bg-[var(--bg-raised)]"
+            }`}
+        >
+          <MapPin size={16} />
+          <span>2. Pickup Address</span>
+          {isAddressComplete ? (
             <CheckCircle2 size={15} className="text-emerald-500 ml-1" />
           ) : (
             <span className="w-2 h-2 rounded-full bg-amber-500 ml-1" title="Incomplete" />
@@ -659,6 +719,81 @@ const AdminProfilePage = () => {
               <Button type="submit" isLoading={storeForm.formState.isSubmitting} className="flex items-center gap-2">
                 <span>Save Store Info</span>
                 <ArrowRight size={16} />
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Tab 2 (Active): Registered Operational / Pickup Address */}
+      {activeTab === "address" && (
+        <div className="card-surface p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline dark:border-hairline-dark">
+            <div>
+              <h3 className="font-display text-lg font-bold">Pickup &amp; Business Address</h3>
+              <p className="text-xs text-stone mt-0.5">
+                Used as the origin pincode for Shiprocket delivery availability, live shipping rates, and reverse return pickups.
+              </p>
+            </div>
+            {isAddressComplete && (
+              <span className="text-xs font-semibold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-1 rounded-full border border-emerald-500/20 flex items-center gap-1.5">
+                <CheckCircle2 size={14} /> Pickup Pincode Ready ({ba.postalCode})
+              </span>
+            )}
+          </div>
+
+          <form onSubmit={addressForm.handleSubmit(onAddressSubmit)} className="flex flex-col gap-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="Address Line 1 (Building / Street) *"
+                className="sm:col-span-2"
+                placeholder="e.g. Plot 42, Textile Market Road"
+                {...addressForm.register("addressLine1", { required: "Address Line 1 is required" })}
+                error={addressForm.formState.errors.addressLine1?.message}
+              />
+              <Input
+                label="Address Line 2 (Landmark / Suite)"
+                placeholder="Near City Center"
+                {...addressForm.register("addressLine2")}
+              />
+              <Input
+                label="City *"
+                placeholder="e.g. Surat, Mumbai, Jaipur"
+                {...addressForm.register("city", { required: "City is required" })}
+                error={addressForm.formState.errors.city?.message}
+              />
+              <Input
+                label="State *"
+                placeholder="e.g. Gujarat, Maharashtra, Rajasthan"
+                {...addressForm.register("state", { required: "State is required" })}
+                error={addressForm.formState.errors.state?.message}
+              />
+              <Input
+                label="Pickup PIN Code (6 Digits) *"
+                placeholder="e.g. 395002"
+                {...addressForm.register("postalCode", {
+                  required: "Pickup PIN Code is required",
+                  pattern: {
+                    value: /^[1-9][0-9]{5}$/,
+                    message: "Please enter a valid 6-digit Indian PIN code",
+                  },
+                })}
+                error={addressForm.formState.errors.postalCode?.message}
+              />
+              <Input label="Country" defaultValue="India" {...addressForm.register("country")} />
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab("store")}
+                className="text-xs text-stone hover:text-[var(--ink)] underline font-medium"
+              >
+                ← Back to Store Info
+              </button>
+              <Button type="submit" isLoading={addressForm.formState.isSubmitting} className="flex items-center gap-2">
+                <CheckCircle2 size={16} />
+                <span>Save Pickup Address</span>
               </Button>
             </div>
           </form>
