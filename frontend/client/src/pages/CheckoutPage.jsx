@@ -19,7 +19,7 @@ import { resetCartLocal } from "../features/cart/cartSlice";
 import { formatCurrency } from "../utils/formatters";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
-import { checkPincode } from "../services/shippingService";
+import { checkPincode, estimateRates } from "../services/shippingService";
 import SEO from "../components/common/SEO";
 
 const loadRazorpayScript = () => {
@@ -53,8 +53,19 @@ const parseGstRate = (rateStr) => {
   return num > 1 ? num / 100 : num;
 };
 
-const FREE_SHIPPING_THRESHOLD = 999;
 const FLAT_SHIPPING_RATE = Number(import.meta.env.VITE_FLAT_SHIPPING_RATE) || 99;
+
+const buildCartEstimateItems = (items = []) =>
+  items.map((item) => {
+    const prod = item.product && typeof item.product === "object" ? item.product : null;
+    return {
+      quantity: item.quantity || 1,
+      weight: item.weight || prod?.weight,
+      length: prod?.packagingSizeLength || prod?.productSizeLength,
+      breadth: prod?.packagingSizeWidth || prod?.productSizeWidth,
+      height: prod?.packagingSizeHeight || prod?.productSizeHeight,
+    };
+  });
 
 const CheckoutPage = () => {
   const dispatch = useDispatch();
@@ -77,13 +88,21 @@ const CheckoutPage = () => {
     message: "",
     pincode: "",
   });
+  const [liveShipping, setLiveShipping] = useState({
+    loading: false,
+    rate: null,
+    pincode: "",
+    mode: "",
+  });
   const prevStepRef = useRef(step);
 
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm();
+  const watchedNewPostalCode = watch("postalCode");
 
   useEffect(() => {
     try {
@@ -136,7 +155,10 @@ const CheckoutPage = () => {
       return sum + itemTotal * discountFactor * rate;
     }, 0) * 100
   ) / 100;
-  const shippingPrice = discountedSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_RATE;
+  const shippingPrice =
+    liveShipping.rate !== null && liveShipping.mode !== "offline"
+      ? liveShipping.rate
+      : FLAT_SHIPPING_RATE;
   const total = discountedSubtotal + taxPrice + shippingPrice;
 
   const getShippingAddress = () => {
@@ -144,26 +166,53 @@ const CheckoutPage = () => {
     return savedAddresses.find((a) => a._id === selectedAddressId);
   };
 
+  const activePostalCode = showNewAddressForm
+    ? String(watchedNewPostalCode || "").trim()
+    : String(savedAddresses.find((a) => a._id === selectedAddressId)?.postalCode || "").trim();
+
   useEffect(() => {
-    if (showNewAddressForm) return;
-    const addr = savedAddresses.find((a) => a._id === selectedAddressId);
-    const pin = String(addr?.postalCode || "").trim();
-    if (!/^[1-9][0-9]{5}$/.test(pin)) return;
+    const pin = activePostalCode;
+    if (!/^[1-9][0-9]{5}$/.test(pin)) {
+      setLiveShipping((prev) => (prev.rate !== null ? { loading: false, rate: null, pincode: "", mode: "" } : prev));
+      return;
+    }
 
     let cancelled = false;
     setAddressPinCheck((prev) => ({ ...prev, loading: true, pincode: pin }));
-    checkPincode(pin)
+    setLiveShipping((prev) => ({ ...prev, loading: true, pincode: pin }));
+
+    estimateRates({
+      deliveryPostcode: pin,
+      cod: selectedPaymentMethod === "cod" ? 1 : 0,
+      declaredValue: Math.max(discountedSubtotal, 1),
+      items: buildCartEstimateItems(items),
+    })
       .then((res) => {
         if (cancelled) return;
         const info = res?.data;
         const serviceable = info ? Boolean(info.serviceable) : true;
         const codAvailable = info?.codAvailable !== undefined ? Boolean(info.codAvailable) : true;
+        const best = info?.fastestCourier || info?.recommendedCourier || info?.cheapestCourier;
+        const etaLabel = info?.etd
+          ? `Estimated delivery by ${info.etd}`
+          : info?.estimatedDays
+            ? `Estimated delivery in ${info.estimatedDays} days`
+            : "Standard delivery available";
+
         setAddressPinCheck({
           loading: false,
           serviceable,
           codAvailable,
-          message: info?.message || "",
+          message: serviceable
+            ? `${etaLabel} • ${codAvailable ? "COD Available" : "Prepaid Only"}`
+            : "Pincode is currently not serviceable",
           pincode: pin,
+        });
+        setLiveShipping({
+          loading: false,
+          rate: info?.mode !== "offline" && Number(info?.minRate) > 0 ? Math.round(Number(info.minRate) * 100) / 100 : null,
+          pincode: pin,
+          mode: info?.mode || "",
         });
         if (!codAvailable && selectedPaymentMethod === "cod") {
           setSelectedPaymentMethod("razorpay");
@@ -178,13 +227,14 @@ const CheckoutPage = () => {
             message: "",
             pincode: pin,
           });
+          setLiveShipping({ loading: false, rate: null, pincode: pin, mode: "" });
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [selectedAddressId, savedAddresses, showNewAddressForm]);
+  }, [activePostalCode, selectedPaymentMethod, discountedSubtotal, items]);
 
   const proceedToPayment = async (formData) => {
     if (isAdminOrSeller) {
@@ -419,17 +469,37 @@ const CheckoutPage = () => {
       return;
     }
     setPincodeStatus({ loading: true, valid: null, message: "" });
+    setLiveShipping((prev) => ({ ...prev, loading: true, pincode: cleanPin }));
     try {
-      const res = await checkPincode(cleanPin);
+      const res = await estimateRates({
+        deliveryPostcode: cleanPin,
+        cod: selectedPaymentMethod === "cod" ? 1 : 0,
+        declaredValue: Math.max(discountedSubtotal, 1),
+        items: buildCartEstimateItems(items),
+      });
       const info = res?.data;
       if (info?.serviceable) {
+        const best = info.fastestCourier || info.recommendedCourier || info.cheapestCourier;
+        const etaLabel = best?.etd
+          ? `Estimated delivery by ${best.etd}`
+          : info.estimatedDays
+            ? `Estimated delivery in ${info.estimatedDays} days`
+            : "Delivery available to this pincode!";
+        const rateNum = info.mode !== "offline" && Number(info.minRate) > 0 ? Math.round(Number(info.minRate) * 100) / 100 : null;
+        setLiveShipping({
+          loading: false,
+          rate: rateNum,
+          pincode: cleanPin,
+          mode: info.mode || "",
+        });
         setPincodeStatus({
           loading: false,
           valid: true,
-          message: info.message || "Delivery available to this pincode!",
+          message: `${etaLabel} • ${info.codAvailable ? "COD Available" : "Prepaid Only"}${rateNum ? ` • Shipping ${formatCurrency(rateNum)}` : ""}`,
         });
         toast.success("Delivery available to this pincode!");
       } else {
+        setLiveShipping({ loading: false, rate: null, pincode: cleanPin, mode: info?.mode || "" });
         setPincodeStatus({
           loading: false,
           valid: false,
@@ -438,6 +508,7 @@ const CheckoutPage = () => {
         toast.error(info?.message || "Pincode is currently unserviceable.");
       }
     } catch {
+      setLiveShipping({ loading: false, rate: null, pincode: cleanPin, mode: "" });
       setPincodeStatus({ loading: false, valid: false, message: "Error verifying pincode." });
       toast.error("Could not verify pincode serviceability.");
     }
@@ -963,7 +1034,7 @@ const CheckoutPage = () => {
               <div className="price-row">
                 <span>Shipping</span>
                 <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {shippingPrice === 0 ? <span style={{ color: "var(--green)", fontWeight: 700 }}>Free</span> : formatCurrency(shippingPrice)}
+                  {liveShipping.loading ? "Calculating..." : formatCurrency(shippingPrice)}
                 </span>
               </div>
               <div className="price-row total">

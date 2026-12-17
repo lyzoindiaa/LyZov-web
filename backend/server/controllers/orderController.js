@@ -53,7 +53,6 @@ const {
 } = require("../services/checkoutService");
 
 const TAX_RATE = Number(process.env.TAX_RATE) || 0; // 0 default for GST-inclusive catalog prices
-const FREE_SHIPPING_THRESHOLD = Number(process.env.FREE_SHIPPING_THRESHOLD) || 999;
 const FLAT_SHIPPING_RATE = Number(process.env.FLAT_SHIPPING_RATE) || 99;
 
 const calculateTotals = (cart) => {
@@ -70,7 +69,7 @@ const calculateTotals = (cart) => {
 
   const discountedSubtotal = Math.max(itemsPrice - discountAmount, 0);
   const taxPrice = Math.round(discountedSubtotal * TAX_RATE * 100) / 100;
-  const shippingPrice = discountedSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_RATE;
+  const shippingPrice = FLAT_SHIPPING_RATE;
   const totalPrice = Math.round((discountedSubtotal + taxPrice + shippingPrice) * 100) / 100;
 
   return { itemsPrice, discountAmount, taxPrice, shippingPrice, totalPrice };
@@ -116,7 +115,10 @@ const createOrder = asyncHandler(async (req, res) => {
     }
   }
 
-  const snapshot = await buildCheckoutSnapshot(req.user);
+  const snapshot = await buildCheckoutSnapshot(req.user, {
+    shippingAddress: shipping,
+    paymentMethod: "cod",
+  });
 
   const order = await createOrderFromSnapshot({
     user: req.user,

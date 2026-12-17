@@ -822,6 +822,14 @@ exports.checkServiceability = async (req, res) => {
     let cod = body.cod !== undefined ? Number(Boolean(body.cod)) : body.paymentMethod === "cod" ? 1 : 0;
     let declaredValue = body.declaredValue || 500;
 
+    if (!body.orderId && Array.isArray(body.items) && body.items.length > 0) {
+      const metrics = shiprocketService.extractPackageMetrics({ items: body.items }, body);
+      weightKg = metrics.weightKg;
+      lengthCm = metrics.lengthCm;
+      breadthCm = metrics.breadthCm;
+      heightCm = metrics.heightCm;
+    }
+
     if (body.orderId) {
       const ctx = await resolveOrderContext(body.orderId, req.user || null);
       if (ctx.forbidden) {

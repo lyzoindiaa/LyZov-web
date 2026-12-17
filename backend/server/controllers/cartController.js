@@ -18,7 +18,10 @@ const getOrCreateCart = async (userId) => {
 // @access  Private
 const getCart = asyncHandler(async (req, res) => {
   const cart = await getOrCreateCart(req.user._id);
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
   let needsSave = false;
   for (const item of cart.items) {
     if (!item.gstRate && item.product && item.product.gstRate) {
@@ -97,7 +100,10 @@ const addItemToCart = asyncHandler(async (req, res) => {
   }
 
   await cart.save();
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
 
   return sendSuccess(res, 200, "Item added to cart", cart);
 });
@@ -144,7 +150,10 @@ const updateCartItem = asyncHandler(async (req, res) => {
     item.gstRate = product.gstRate;
   }
   await cart.save();
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
 
   return sendSuccess(res, 200, "Cart item updated", cart);
 });
@@ -162,7 +171,10 @@ const removeCartItem = asyncHandler(async (req, res) => {
 
   cart.items.pull(req.params.itemId);
   await cart.save();
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
 
   return sendSuccess(res, 200, "Item removed from cart", cart);
 });
@@ -229,7 +241,10 @@ const applyCoupon = asyncHandler(async (req, res) => {
   };
 
   await cart.save();
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
 
   return sendSuccess(res, 200, "Coupon applied successfully", cart);
 });
@@ -241,7 +256,10 @@ const removeCoupon = asyncHandler(async (req, res) => {
   const cart = await getOrCreateCart(req.user._id);
   cart.coupon = { code: null, discountType: null, discountValue: 0, maxDiscountAmount: null };
   await cart.save();
-  await cart.populate("items.product", "gstRate price discountPrice title stock isActive");
+  await cart.populate(
+    "items.product",
+    "gstRate price discountPrice title stock isActive weight packagingSizeLength packagingSizeWidth packagingSizeHeight productSizeLength productSizeWidth productSizeHeight"
+  );
 
   return sendSuccess(res, 200, "Coupon removed", cart);
 });

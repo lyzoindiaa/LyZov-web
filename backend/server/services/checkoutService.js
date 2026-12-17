@@ -10,9 +10,9 @@ const ApiError = require("../utils/ApiError");
 const emailService = require("./emailService");
 const { deductStockForItems, restoreStockForItems } = require("./stockService");
 const { resolveCommissionRule, calculateSubOrderFinancials } = require("./commissionService");
+const shiprocketService = require("./shiprocketService");
 
 const TAX_RATE = Number(process.env.TAX_RATE) || 0; // 0 default for GST-inclusive catalog prices
-const FREE_SHIPPING_THRESHOLD = Number(process.env.FREE_SHIPPING_THRESHOLD) || 999;
 const FLAT_SHIPPING_RATE = Number(process.env.FLAT_SHIPPING_RATE) || 99;
 const MAX_ITEM_QUANTITY = Number(process.env.MAX_ITEM_QUANTITY) || 20;
 
@@ -102,7 +102,7 @@ const getCouponEligibleSubtotal = (items = [], coupon = null) =>
       .reduce((sum, i) => sum + i.price * i.quantity, 0)
   );
 
-const calculateTotals = (items = [], coupon = null) => {
+const calculateTotals = (items = [], coupon = null, shippingOverride = null) => {
   const subtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
   const itemsPrice = round2(subtotal);
   const eligibleSubtotal = getCouponEligibleSubtotal(items, coupon);
@@ -121,7 +121,13 @@ const calculateTotals = (items = [], coupon = null) => {
   }
   taxPrice = round2(taxPrice);
 
-  const shippingPrice = discountedSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_RATE;
+  const hasExplicitShipping =
+    shippingOverride !== null && shippingOverride !== undefined && Number.isFinite(Number(shippingOverride));
+  const shippingPrice = hasExplicitShipping
+    ? round2(Math.max(Number(shippingOverride), 0))
+    : items.length > 0
+      ? FLAT_SHIPPING_RATE
+      : 0;
   const totalPrice = round2(discountedSubtotal + taxPrice + shippingPrice);
   return { itemsPrice, discountAmount, taxPrice, shippingPrice, totalPrice, couponEligibleSubtotal: eligibleSubtotal };
 };
@@ -176,7 +182,8 @@ const resetCartCoupon = async (cart) => {
  * Re-prices the user's cart from the database (never trusting cart.price / cart.coupon.discountValue),
  * re-validates stock, product availability and the coupon, and returns a frozen snapshot.
  */
-const buildCheckoutSnapshot = async (user) => {
+const buildCheckoutSnapshot = async (user, options = {}) => {
+  const { shippingAddress = null, paymentMethod = "cod" } = options;
   if (user && (user.role === "admin" || user.role === "seller")) {
     const roleName = user.role.charAt(0).toUpperCase() + user.role.slice(1);
     throw ApiError.forbidden(
@@ -190,6 +197,7 @@ const buildCheckoutSnapshot = async (user) => {
   }
 
   const items = [];
+  const packageItems = [];
   for (const cartItem of cart.items) {
     const qty = Number(cartItem.quantity);
     if (!Number.isInteger(qty) || qty < 1) {
@@ -240,6 +248,15 @@ const buildCheckoutSnapshot = async (user) => {
       seller: resolvedSellerId,
       category: product.category || null,
     });
+
+    packageItems.push({
+      quantity: qty,
+      weight: product.weight,
+      length: product.packagingSizeLength || product.productSizeLength,
+      breadth: product.packagingSizeWidth || product.productSizeWidth,
+      height: product.packagingSizeHeight || product.productSizeHeight,
+      product,
+    });
   }
 
   let coupon = null;
@@ -264,7 +281,31 @@ const buildCheckoutSnapshot = async (user) => {
     }
   }
 
-  const totals = calculateTotals(items, coupon);
+  const prelimTotals = calculateTotals(items, coupon);
+  let shippingOverride = null;
+  const postalCode = String(shippingAddress?.postalCode || "").trim();
+
+  if (shiprocketService.isEnabled() && /^[1-9][0-9]{5}$/.test(postalCode)) {
+    const metrics = shiprocketService.extractPackageMetrics({ items: packageItems });
+    const declaredValue = Math.max(prelimTotals.itemsPrice - prelimTotals.discountAmount, 1);
+    const serviceability = await shiprocketService.checkServiceability({
+      deliveryPostcode: postalCode,
+      weightKg: metrics.weightKg,
+      lengthCm: metrics.lengthCm,
+      breadthCm: metrics.breadthCm,
+      heightCm: metrics.heightCm,
+      cod: paymentMethod === "cod" ? 1 : 0,
+      declaredValue,
+    });
+    if (!serviceability.serviceable) {
+      throw ApiError.badRequest(`Delivery is currently not serviceable to pincode ${postalCode}`);
+    }
+    if (serviceability.minRate > 0) {
+      shippingOverride = round2(serviceability.minRate);
+    }
+  }
+
+  const totals = calculateTotals(items, coupon, shippingOverride);
   return { cart, items, coupon, couponCode: coupon?.code || null, ...totals };
 };
 
