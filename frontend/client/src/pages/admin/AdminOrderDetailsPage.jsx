@@ -1049,7 +1049,7 @@ const AdminOrderDetailsPage = () => {
                       <p className="mt-2 font-semibold tabular-nums whitespace-nowrap">
                         {formatCurrency(item.price * item.quantity)}
                       </p>
-                      {product?.slug && (
+                      {product?.slug ? (
                         <Link
                           to={`/product/${product.slug}`}
                           target="_blank"
@@ -1058,6 +1058,10 @@ const AdminOrderDetailsPage = () => {
                         >
                           View product <ExternalLink size={12} />
                         </Link>
+                      ) : (
+                        <span className="mt-2 inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 font-medium">
+                          Product no longer exists in catalog
+                        </span>
                       )}
                     </div>
                   </div>

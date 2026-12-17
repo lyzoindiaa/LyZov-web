@@ -195,15 +195,17 @@ const Navbar = () => {
     return () => document.removeEventListener("mousedown", h);
   }, []);
 
+  const isSearchReady = searchTerm.trim().length >= 3;
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     const q = searchTerm.trim();
-    if (q) {
+    if (q.length >= 3) {
       markCollectionHeroSeen();
       dispatch(setSearchDraft(""));
       navigate(`/shop?search=${encodeURIComponent(q)}`);
       dispatch(closeMobileMenu());
-    } else if (location.search.includes("search=")) {
+    } else if (!q && location.search.includes("search=")) {
       clearSearch();
     }
   };
@@ -293,7 +295,7 @@ const Navbar = () => {
               className="flex-1 max-w-xl flex items-center rounded-lg overflow-hidden border border-slate-300 dark:border-purple-800/70 bg-white dark:bg-[#0D0B14] focus-within:border-[#5B2D90] transition-colors"
             >
               <input
-                type="search"
+                type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search for products, brands, appliances and more..."
@@ -312,8 +314,12 @@ const Navbar = () => {
               )}
               <button
                 type="submit"
+                disabled={!isSearchReady}
                 aria-label="Search"
-                className="px-4 py-2.5 bg-[#5B2D90] hover:bg-[#4A2376] text-white border-none cursor-pointer flex items-center justify-center transition-colors shrink-0"
+                title={isSearchReady ? "Search" : "Type at least 3 characters to search"}
+                className={`px-4 py-2.5 bg-[#5B2D90] text-white border-none flex items-center justify-center transition-colors shrink-0 ${
+                  isSearchReady ? "hover:bg-[#4A2376] cursor-pointer" : "opacity-50 cursor-not-allowed"
+                }`}
               >
                 <Search size={15} />
               </button>
@@ -412,6 +418,18 @@ const Navbar = () => {
             )}
 
             <ThemeToggle size={15} />
+
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => dispatch(logoutUser())}
+                aria-label="Log out"
+                title="Log out"
+                className="inline-flex items-center justify-center p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 bg-transparent border-none cursor-pointer transition-colors"
+              >
+                <LogOut size={15} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -505,6 +523,17 @@ const Navbar = () => {
                 </button>
               </>
             )}
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => dispatch(logoutUser())}
+                aria-label="Log out"
+                title="Log out"
+                className="p-1 text-rose-600 dark:text-rose-400 bg-transparent border-none cursor-pointer"
+              >
+                <LogOut size={17} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -513,11 +542,10 @@ const Navbar = () => {
           <form
             onSubmit={handleSearchSubmit}
             role="search"
-            className="flex items-center rounded-xl bg-slate-100 dark:bg-[#0D0B14] border border-slate-200/80 dark:border-purple-900/40 px-3 py-2"
+            className="flex items-center rounded-xl bg-slate-100 dark:bg-[#0D0B14] border border-slate-200/80 dark:border-purple-900/40 pl-3 pr-1.5 py-1.5 gap-1.5"
           >
-            <Search size={14} className="text-slate-400 mr-2 shrink-0" />
             <input
-              type="search"
+              type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search products, appliances..."
@@ -528,11 +556,23 @@ const Navbar = () => {
               <button
                 type="button"
                 onClick={clearSearch}
-                className="text-slate-400 bg-transparent border-none cursor-pointer"
+                aria-label="Clear search"
+                className="text-slate-400 bg-transparent border-none cursor-pointer p-1"
               >
                 <X size={13} />
               </button>
             )}
+            <button
+              type="submit"
+              disabled={!isSearchReady}
+              aria-label="Search"
+              title={isSearchReady ? "Search" : "Type at least 3 characters to search"}
+              className={`p-1.5 rounded-lg bg-[#5B2D90] text-white border-none flex items-center justify-center shrink-0 transition-colors ${
+                isSearchReady ? "hover:bg-[#4A2376] cursor-pointer" : "opacity-50 cursor-not-allowed"
+              }`}
+            >
+              <Search size={14} />
+            </button>
           </form>
         )}
 

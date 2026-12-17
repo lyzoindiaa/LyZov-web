@@ -135,17 +135,16 @@ const CartPage = () => {
       <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_380px]">
         {/* Items List */}
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          {items.map((item) => (
-            <div
-              key={item._id}
-              className="card-surface"
-              style={{
-                display: "flex",
-                gap: "1.25rem",
-                padding: "1.25rem",
-                position: "relative",
-              }}
-            >
+          {items.map((item) => {
+            const productHref = item.product?.slug
+              ? `/product/${item.product.slug}`
+              : item.product?._id
+              ? `/product/${item.product._id}`
+              : typeof item.product === "string" && item.product
+              ? `/product/${item.product}`
+              : null;
+
+            const itemImg = (
               <img
                 src={item.image || "https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?w=300"}
                 alt={item.name}
@@ -159,10 +158,36 @@ const CartPage = () => {
                   flexShrink: 0,
                 }}
               />
+            );
+
+            return (
+            <div
+              key={item._id}
+              className="card-surface"
+              style={{
+                display: "flex",
+                gap: "1.25rem",
+                padding: "1.25rem",
+                position: "relative",
+              }}
+            >
+              {productHref ? (
+                <Link to={productHref} className="shrink-0">
+                  {itemImg}
+                </Link>
+              ) : (
+                itemImg
+              )}
               <div style={{ display: "flex", flex: 1, flexDirection: "column", justifyContent: "space-between" }}>
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "1rem" }}>
                   <div>
-                    <h3 style={{ fontSize: "0.9375rem", fontWeight: 700, color: "var(--ink)" }}>{item.name}</h3>
+                    {productHref ? (
+                      <Link to={productHref} className="no-underline hover:underline">
+                        <h3 style={{ fontSize: "0.9375rem", fontWeight: 700, color: "var(--ink)" }}>{item.name}</h3>
+                      </Link>
+                    ) : (
+                      <h3 style={{ fontSize: "0.9375rem", fontWeight: 700, color: "var(--ink)" }}>{item.name}</h3>
+                    )}
                     {(item.color || item.size) && (
                       <p style={{ marginTop: "0.25rem", fontSize: "0.75rem", color: "var(--ink-muted)" }}>
                         {item.color && `${item.color} `}
@@ -196,7 +221,8 @@ const CartPage = () => {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {/* Guarantee info */}
           <div

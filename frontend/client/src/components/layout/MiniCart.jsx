@@ -1,8 +1,9 @@
+import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { X, ShoppingBag } from "lucide-react";
-import { closeMiniCart, updateCartItem, removeCartItem } from "../../features/cart/cartSlice";
+import { closeMiniCart, fetchCart, updateCartItem, removeCartItem } from "../../features/cart/cartSlice";
 import { formatCurrency } from "../../utils/formatters";
 import QuantityStepper from "../ui/QuantityStepper";
 import Button from "../ui/Button";
@@ -10,6 +11,13 @@ import Button from "../ui/Button";
 const MiniCart = () => {
   const dispatch = useDispatch();
   const { isMiniCartOpen, items, subtotal } = useSelector((state) => state.cart);
+  const { isAuthenticated } = useSelector((state) => state.auth);
+
+  useEffect(() => {
+    if (isMiniCartOpen && isAuthenticated) {
+      dispatch(fetchCart());
+    }
+  }, [isMiniCartOpen, isAuthenticated, dispatch]);
 
   return (
     <AnimatePresence>
@@ -79,18 +87,16 @@ const MiniCart = () => {
               <>
                 <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
                   <ul className="flex flex-col gap-4">
-                    {items.map((item) => (
-                      <li
-                        key={item._id}
-                        style={{
-                          display: "flex",
-                          gap: "0.875rem",
-                          padding: "0.75rem",
-                          borderRadius: "0.875rem",
-                          backgroundColor: "var(--surface)",
-                          border: "1px solid var(--border)",
-                        }}
-                      >
+                    {items.map((item) => {
+                      const productHref = item.product?.slug
+                        ? `/product/${item.product.slug}`
+                        : item.product?._id
+                        ? `/product/${item.product._id}`
+                        : typeof item.product === "string" && item.product
+                        ? `/product/${item.product}`
+                        : null;
+
+                      const itemImage = (
                         <img
                           src={item.image}
                           alt={item.name}
@@ -104,11 +110,47 @@ const MiniCart = () => {
                             flexShrink: 0,
                           }}
                         />
+                      );
+
+                      return (
+                      <li
+                        key={item._id}
+                        style={{
+                          display: "flex",
+                          gap: "0.875rem",
+                          padding: "0.75rem",
+                          borderRadius: "0.875rem",
+                          backgroundColor: "var(--surface)",
+                          border: "1px solid var(--border)",
+                        }}
+                      >
+                        {productHref ? (
+                          <Link
+                            to={productHref}
+                            onClick={() => dispatch(closeMiniCart())}
+                            className="shrink-0"
+                          >
+                            {itemImage}
+                          </Link>
+                        ) : (
+                          itemImage
+                        )}
                         <div className="flex flex-1 flex-col justify-between">
                           <div>
-                            <p style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--ink)", lineHeight: 1.3 }}>
-                              {item.name}
-                            </p>
+                            {productHref ? (
+                              <Link
+                                to={productHref}
+                                onClick={() => dispatch(closeMiniCart())}
+                                className="no-underline hover:underline"
+                                style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--ink)", lineHeight: 1.3, display: "block" }}
+                              >
+                                {item.name}
+                              </Link>
+                            ) : (
+                              <p style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--ink)", lineHeight: 1.3 }}>
+                                {item.name}
+                              </p>
+                            )}
                             {(item.color || item.size) && (
                               <p style={{ fontSize: "0.6875rem", color: "var(--ink-muted)", marginTop: "0.15rem" }}>
                                 {item.color && `${item.color} `}
@@ -146,7 +188,8 @@ const MiniCart = () => {
                           </div>
                         </div>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </div>
 

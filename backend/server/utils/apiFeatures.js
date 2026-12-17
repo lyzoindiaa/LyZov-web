@@ -5,8 +5,8 @@ class ApiFeatures {
   }
 
   search() {
-    if (this.queryString.search) {
-      const searchPattern = this.queryString.search.trim();
+    if (typeof this.queryString.search === "string" && this.queryString.search.trim()) {
+      const searchPattern = this.queryString.search.trim().slice(0, 120);
       const escapedPattern = searchPattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const keywordParts = searchPattern
         .split(/[\s,]+/)
@@ -17,8 +17,7 @@ class ApiFeatures {
         { title: { $regex: escapedPattern, $options: "i" } },
         { description: { $regex: escapedPattern, $options: "i" } },
         { lyId: { $regex: escapedPattern, $options: "i" } },
-        { hsnNumber: { $regex: escapedPattern, $options: "i" } },
-        { gstRate: { $regex: escapedPattern, $options: "i" } },
+        { sku: { $regex: escapedPattern, $options: "i" } },
         { searchKeyword: { $regex: escapedPattern, $options: "i" } },
         { tags: { $regex: escapedPattern, $options: "i" } },
       ];
@@ -26,6 +25,7 @@ class ApiFeatures {
       keywordParts.forEach((part) => {
         const escapedPart = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         orConditions.push({ title: { $regex: escapedPart, $options: "i" } });
+        orConditions.push({ description: { $regex: escapedPart, $options: "i" } });
         orConditions.push({ searchKeyword: { $regex: escapedPart, $options: "i" } });
         orConditions.push({ tags: { $regex: escapedPart, $options: "i" } });
       });

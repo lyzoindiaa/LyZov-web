@@ -2,6 +2,12 @@ const mongoose = require("mongoose");
 const slugify = require("slugify");
 const GST_RATES = require("../config/gstRates");
 
+const coerceOptionalNumber = (val) => {
+  if (val === "" || val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
 const variantSchema = new mongoose.Schema(
   {
     color: { type: String, trim: true },
@@ -56,15 +62,15 @@ const productSchema = new mongoose.Schema(
     },
     specialFeature: { type: String, trim: true, default: "" },
     color: { type: String, trim: true, default: "" },
-    productSizeHeight: { type: String, trim: true, default: "" },
-    productSizeLength: { type: String, trim: true, default: "" },
-    productSizeWidth: { type: String, trim: true, default: "" },
-    weight: { type: String, trim: true, default: "" },
+    productSizeHeight: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    productSizeLength: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    productSizeWidth: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    weight: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
     searchKeyword: { type: String, trim: true, default: "" },
-    packagingSizeHeight: { type: String, trim: true, default: "" },
-    packagingSizeLength: { type: String, trim: true, default: "" },
-    packagingSizeWidth: { type: String, trim: true, default: "" },
-    packOf: { type: String, trim: true, default: "" },
+    packagingSizeHeight: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    packagingSizeLength: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    packagingSizeWidth: { type: Number, default: null, min: 0, set: coerceOptionalNumber },
+    packOf: { type: Number, default: null, min: 1, set: coerceOptionalNumber },
     warranty: { type: String, trim: true, default: "" },
     country: { type: String, trim: true, default: "" },
     manufacturer: { type: String, trim: true, default: "" },

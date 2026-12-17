@@ -239,7 +239,40 @@ const SuperAdminLayout = () => {
               Super Admin
             </span>
             <ThemeToggle size={16} />
+            <button
+              type="button"
+              onClick={() => dispatch(logoutUser())}
+              aria-label="Log out"
+              title="Log out"
+              className="btn-icon p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+            >
+              <LogOut size={16} />
+            </button>
           </div>
+        </header>
+
+        {/* Desktop Topbar Right-Side Logout */}
+        <header
+          style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+            borderBottom: "1px solid var(--border)",
+            backgroundColor: "var(--surface)",
+            padding: "0.625rem 1.5rem",
+          }}
+          className="hidden lg:flex items-center justify-end gap-3"
+        >
+          <ThemeToggle size={16} />
+          <button
+            type="button"
+            onClick={() => dispatch(logoutUser())}
+            aria-label="Log out"
+            title="Log out"
+            className="btn-icon p-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+          >
+            <LogOut size={16} />
+          </button>
         </header>
 
         {/* Dynamic Page Outlet */}
