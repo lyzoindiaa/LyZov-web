@@ -39,6 +39,9 @@ export const useHoverImageCycle = (images = [], intervalMs = 2000) => {
   const onMouseEnter = () => {
     setIsHovered(true);
     setIsPaused(false);
+    if (count > 1) {
+      setCurrentIndex((prev) => (prev === 0 ? 1 : prev));
+    }
   };
 
   const onMouseLeave = () => {

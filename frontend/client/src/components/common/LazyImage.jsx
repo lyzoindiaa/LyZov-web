@@ -25,20 +25,25 @@ const LazyImage = ({
 }) => {
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
   const imgRef = useRef(null);
 
-  // Reset state when src changes
+  // Reset error state when src changes; avoid flashing skeleton if an image already loaded
   useEffect(() => {
-    setIsLoaded(false);
     setHasError(false);
+    if (!hasLoadedOnceRef.current) {
+      setIsLoaded(false);
+    }
 
     // If image is already cached by browser
     if (imgRef.current?.complete && imgRef.current?.naturalWidth > 0) {
+      hasLoadedOnceRef.current = true;
       setIsLoaded(true);
     }
   }, [src]);
 
   const handleLoad = (e) => {
+    hasLoadedOnceRef.current = true;
     setIsLoaded(true);
     if (onLoad) onLoad(e);
   };

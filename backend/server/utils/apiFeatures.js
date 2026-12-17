@@ -22,13 +22,23 @@ class ApiFeatures {
         { tags: { $regex: escapedPattern, $options: "i" } },
       ];
 
-      keywordParts.forEach((part) => {
-        const escapedPart = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        orConditions.push({ title: { $regex: escapedPart, $options: "i" } });
-        orConditions.push({ description: { $regex: escapedPart, $options: "i" } });
-        orConditions.push({ searchKeyword: { $regex: escapedPart, $options: "i" } });
-        orConditions.push({ tags: { $regex: escapedPart, $options: "i" } });
-      });
+      // For multi-word queries, require ALL words to match (word-bounded for short tokens like "or")
+      // so payloads like "or ''" never match unrelated words such as "decorative".
+      if (keywordParts.length > 1) {
+        const andConditions = keywordParts.map((part) => {
+          const escapedPart = part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const boundedPattern = part.length <= 3 ? `\\b${escapedPart}\\b` : escapedPart;
+          return {
+            $or: [
+              { title: { $regex: boundedPattern, $options: "i" } },
+              { description: { $regex: boundedPattern, $options: "i" } },
+              { searchKeyword: { $regex: boundedPattern, $options: "i" } },
+              { tags: { $regex: boundedPattern, $options: "i" } },
+            ],
+          };
+        });
+        orConditions.push({ $and: andConditions });
+      }
 
       this.query = this.query.find({ $or: orConditions });
     }

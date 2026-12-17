@@ -110,7 +110,10 @@ const getProducts = asyncHandler(async (req, res) => {
       .split(/[\s,]+/)
       .map((p) => p.trim())
       .filter(Boolean)
-      .map((p) => new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+      .map((p) => {
+        const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(p.length <= 3 ? `\\b${escaped}\\b` : escaped, "i");
+      });
 
     const rankFeatures = new ApiFeatures(Product.find(activeFilter), resolvedQuery).search().filter();
     const matchedDocs = await rankFeatures.query
@@ -121,9 +124,9 @@ const getProducts = asyncHandler(async (req, res) => {
       const title = doc.title || "";
       const desc = doc.description || "";
       if (fullRegex.test(title)) return 4;
-      if (partRegexes.length > 0 && partRegexes.some((rx) => rx.test(title))) return 3;
+      if (partRegexes.length > 0 && partRegexes.every((rx) => rx.test(title))) return 3;
       if (fullRegex.test(desc)) return 2;
-      if (partRegexes.length > 0 && partRegexes.some((rx) => rx.test(desc))) return 1;
+      if (partRegexes.length > 0 && partRegexes.every((rx) => rx.test(desc))) return 1;
       return 0;
     };
 
