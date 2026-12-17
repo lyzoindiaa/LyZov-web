@@ -59,6 +59,7 @@ const buildCartEstimateItems = (items = []) =>
   items.map((item) => {
     const prod = item.product && typeof item.product === "object" ? item.product : null;
     return {
+      productId: prod?._id || (typeof item.product === "string" ? item.product : undefined),
       quantity: item.quantity || 1,
       weight: item.weight || prod?.weight,
       length: prod?.packagingSizeLength || prod?.productSizeLength,

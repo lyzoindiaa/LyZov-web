@@ -92,7 +92,10 @@ const ProductDetailsPage = () => {
     }
     try {
       setIsCheckingPincode(true);
-      const res = await shippingService.checkPincode(pincodeInput.trim());
+      const res = await shippingService.checkPincode(pincodeInput.trim(), {
+        productId: product?._id,
+        weight: product?.weight,
+      });
       const info = res?.data;
       if (info) {
         setPincodeResult({
