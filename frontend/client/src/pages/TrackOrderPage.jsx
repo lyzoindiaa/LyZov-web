@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Truck, Package, CheckCircle, Clock, XCircle, Search, MapPin, MessageCircle } from "lucide-react";
+import api from "../services/api";
 import { buildWhatsAppSupportLink } from "../utils/constants";
 import SEO from "../components/common/SEO";
 
@@ -142,25 +143,17 @@ const TrackOrderPage = () => {
 
     setIsLoading(true);
     try {
-      const res = await fetch("/api/orders/track-public", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          orderNumber: orderNumber.trim().toUpperCase(),
-          phoneOrEmail: phoneOrEmail.trim(),
-        }),
+      const res = await api.post("/orders/track-public", {
+        orderNumber: orderNumber.trim().toUpperCase(),
+        phoneOrEmail: phoneOrEmail.trim(),
       });
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.message || "Order not found. Please check your details and try again.");
-        return;
-      }
-
-      setResult(data.data);
-    } catch {
-      setError("Something went wrong. Please check your internet connection and try again.");
+      setResult(res.data?.data);
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Order not found. Please check your details and try again."
+      );
     } finally {
       setIsLoading(false);
     }
