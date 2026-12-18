@@ -1,6 +1,8 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { wishlistService } from "../../services/cartService";
-import { toast } from "react-toastify";
+import { showActionToast } from "../../utils/toastHelper";
+
+const pendingWishlistIds = new Set();
 
 export const fetchWishlist = createAsyncThunk("wishlist/fetch", async (_, { rejectWithValue }) => {
   try {
@@ -15,23 +17,43 @@ export const toggleWishlistItem = createAsyncThunk(
   "wishlist/toggle",
   async (payload, { getState, rejectWithValue }) => {
     const productId = payload.productId || payload;
+    const key = String(productId);
     const productData = payload.product || null;
     const { wishlist } = getState();
     const exists = wishlist.products.some((p) => p._id === productId);
+    pendingWishlistIds.add(key);
     try {
       if (exists) {
         await wishlistService.removeFromWishlist(productId);
-        toast.info("Removed from wishlist");
+        showActionToast({ id: "wishlist-action", message: "Removed from wishlist", type: "info" });
         return { productId, action: "remove" };
       } else {
         await wishlistService.addToWishlist(productId);
-        toast.success("Added to wishlist");
+        showActionToast({
+          id: "wishlist-action",
+          message: "Added to wishlist",
+          type: "success",
+          actionLabel: "View Wishlist",
+          actionTo: "/dashboard/wishlist",
+        });
         return { productId, action: "add", product: productData };
       }
     } catch (err) {
-      toast.error(err.response?.data?.message || "Could not update wishlist");
+      showActionToast({
+        id: "wishlist-action",
+        message: err.response?.data?.message || "Could not update wishlist",
+        type: "error",
+      });
       return rejectWithValue(err.response?.data?.message);
+    } finally {
+      pendingWishlistIds.delete(key);
     }
+  },
+  {
+    condition: (payload) => {
+      const productId = payload?.productId || payload;
+      return Boolean(productId) && !pendingWishlistIds.has(String(productId));
+    },
   }
 );
 

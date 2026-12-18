@@ -94,17 +94,45 @@ const DropItem = ({ to, icon: Icon, children, accent }) => (
   </Link>
 );
 
-const MobileNavLink = ({ to, children, accent, onClick }) => (
-  <Link
-    to={to}
-    onClick={onClick}
-    className={`px-3 py-2.5 rounded-xl text-sm font-semibold no-underline transition-colors hover:bg-slate-100 dark:hover:bg-purple-950/50 ${
-      accent ? "text-[#5B2D90] dark:text-purple-300" : "text-slate-800 dark:text-slate-100"
-    }`}
-  >
-    {children}
-  </Link>
-);
+const isMobileLinkActive = (to, location) => {
+  const [targetPath, targetQuery] = String(to || "").split("?");
+  if (targetQuery) {
+    if (location.pathname !== targetPath) return false;
+    const currentParams = new URLSearchParams(location.search);
+    const targetParams = new URLSearchParams(targetQuery);
+    for (const [k, v] of targetParams.entries()) {
+      if (currentParams.get(k) !== v) return false;
+    }
+    return true;
+  }
+  if (targetPath === "/shop") {
+    return location.pathname === "/shop" && !new URLSearchParams(location.search).has("maxPrice");
+  }
+  if (targetPath === "/dashboard/orders") {
+    return location.pathname === "/dashboard/orders" || location.pathname.startsWith("/dashboard/orders/");
+  }
+  return location.pathname === targetPath;
+};
+
+const MobileNavLink = ({ to, children, onClick }) => {
+  const location = useLocation();
+  const active = isMobileLinkActive(to, location);
+
+  return (
+    <Link
+      to={to}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={`px-3 py-2.5 rounded-xl text-sm no-underline transition-colors ${
+        active
+          ? "bg-purple-50 dark:bg-purple-950/60 text-[#5B2D90] dark:text-purple-300 font-bold"
+          : "text-slate-800 dark:text-slate-100 font-semibold hover:bg-slate-100 dark:hover:bg-purple-950/50"
+      }`}
+    >
+      {children}
+    </Link>
+  );
+};
 
 const Navbar = () => {
   const dispatch = useDispatch();
@@ -186,6 +214,15 @@ const Navbar = () => {
     setUserMenuOpen(false);
     dispatch(closeMobileMenu());
   }, [location.pathname, dispatch]);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isMobileMenuOpen]);
 
   useEffect(() => {
     const h = (e) => {
@@ -612,10 +649,21 @@ const Navbar = () => {
         )}
       </div>
 
-      {/* ── Mobile Slide-Down Drawer ── */}
+      {/* ── Mobile Full-Screen Overlay Drawer ── */}
       {isMobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-200 dark:border-purple-900/40 bg-white dark:bg-[#161224] px-4 py-4 max-h-[75vh] overflow-y-auto">
-          <nav className="flex flex-col gap-1">
+        <div className="md:hidden fixed inset-0 z-[100] bg-white dark:bg-[#161224] flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between px-4 h-14 border-b border-slate-200 dark:border-purple-900/40 shrink-0">
+            <span className="text-sm font-bold text-slate-900 dark:text-white">Menu</span>
+            <button
+              type="button"
+              onClick={() => dispatch(closeMobileMenu())}
+              aria-label="Close menu"
+              className="p-2 -mr-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-purple-950/50 bg-transparent border-none cursor-pointer flex items-center justify-center"
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <nav className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-1">
             {!isAuthenticated && (
               <div className="mb-3 p-3 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200/70 dark:border-purple-800/40 flex items-center justify-between gap-3">
                 <div>
@@ -635,12 +683,12 @@ const Navbar = () => {
 
             {isAdmin ? (
               <>
-                <MobileNavLink to="/admin" accent onClick={() => dispatch(closeMobileMenu())}>Admin Console</MobileNavLink>
+                <MobileNavLink to="/admin" onClick={() => dispatch(closeMobileMenu())}>Admin Console</MobileNavLink>
                 <MobileNavLink to="/admin/customers" onClick={() => dispatch(closeMobileMenu())}>Manage Customers</MobileNavLink>
               </>
             ) : isSeller ? (
               <>
-                <MobileNavLink to="/seller/categories" accent onClick={() => dispatch(closeMobileMenu())}>Manage Categories</MobileNavLink>
+                <MobileNavLink to="/seller/categories" onClick={() => dispatch(closeMobileMenu())}>Manage Categories</MobileNavLink>
                 <MobileNavLink to="/seller/products" onClick={() => dispatch(closeMobileMenu())}>Manage Products</MobileNavLink>
                 <MobileNavLink to="/seller/orders" onClick={() => dispatch(closeMobileMenu())}>Manage Orders</MobileNavLink>
                 <MobileNavLink to="/seller" onClick={() => dispatch(closeMobileMenu())}>Seller Dashboard</MobileNavLink>
@@ -648,35 +696,33 @@ const Navbar = () => {
             ) : (
               <>
                 <MobileNavLink to="/" onClick={() => dispatch(closeMobileMenu())}>Home</MobileNavLink>
-                <MobileNavLink to="/shop" accent onClick={() => dispatch(closeMobileMenu())}>All Products Catalog</MobileNavLink>
+                <MobileNavLink to="/shop" onClick={() => dispatch(closeMobileMenu())}>All Products Catalog</MobileNavLink>
                 <MobileNavLink to="/shop?maxPrice=199" onClick={() => dispatch(closeMobileMenu())}>Under ₹199 Deals</MobileNavLink>
                 <MobileNavLink to="/shop?maxPrice=299" onClick={() => dispatch(closeMobileMenu())}>Under ₹299 Deals</MobileNavLink>
 
                 {categoryTree.length > 0 && (
                   <div className="my-2 p-3 rounded-xl bg-slate-50 dark:bg-[#0D0B14] border border-slate-200/70 dark:border-purple-900/40">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Categories</p>
-                    <div className="flex flex-col gap-1.5">
-                      {categoryTree.map((root) => (
-                        <div key={root._id} className="flex flex-col gap-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2 px-2">Categories</p>
+                    <div className="flex flex-col gap-1">
+                      {categoryTree.map((root) => {
+                        const catPath = `/category/${encodeURIComponent(root.slug || root._id)}`;
+                        const catActive = location.pathname === catPath;
+                        return (
                           <Link
-                            to={`/category/${encodeURIComponent(root.slug || root._id)}`}
+                            key={root._id}
+                            to={catPath}
                             onClick={() => dispatch(closeMobileMenu())}
-                            className="text-xs font-bold text-slate-900 dark:text-white no-underline"
+                            aria-current={catActive ? "page" : undefined}
+                            className={`text-xs font-bold no-underline px-2.5 py-1.5 rounded-lg transition-colors ${
+                              catActive
+                                ? "bg-purple-100/80 dark:bg-purple-950/70 text-[#5B2D90] dark:text-purple-300"
+                                : "text-slate-900 dark:text-white hover:bg-slate-200/50 dark:hover:bg-purple-950/40"
+                            }`}
                           >
                             {root.name}
                           </Link>
-                          {root.children?.map((sub) => (
-                            <Link
-                              key={sub._id}
-                              to={`/category/${encodeURIComponent(sub.slug || sub._id)}`}
-                              onClick={() => dispatch(closeMobileMenu())}
-                              className="text-xs text-slate-500 dark:text-slate-400 pl-3 no-underline"
-                            >
-                              ↳ {sub.name}
-                            </Link>
-                          ))}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
