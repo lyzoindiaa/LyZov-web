@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { cartService } from "../../services/cartService";
 import { toast } from "react-toastify";
+import { showActionToast } from "../../utils/toastHelper";
 
 export const fetchCart = createAsyncThunk("cart/fetch", async (_, { rejectWithValue }) => {
   try {
@@ -14,10 +15,17 @@ export const fetchCart = createAsyncThunk("cart/fetch", async (_, { rejectWithVa
 export const addToCart = createAsyncThunk("cart/addItem", async (payload, { rejectWithValue }) => {
   try {
     const res = await cartService.addItem(payload);
+    showActionToast({
+      id: "cart-action",
+      message: "Added to cart",
+      type: "success",
+      actionLabel: "View Cart",
+      actionTo: "/cart",
+    });
     return res.data;
   } catch (err) {
     const message = err.response?.data?.message || "Could not add item to cart";
-    toast.error(message);
+    showActionToast({ id: "cart-action", message, type: "error" });
     return rejectWithValue(message);
   }
 });
@@ -29,7 +37,11 @@ export const updateCartItem = createAsyncThunk(
       const res = await cartService.updateItem(itemId, quantity);
       return res.data;
     } catch (err) {
-      toast.error(err.response?.data?.message || "Could not update item");
+      showActionToast({
+        id: "cart-action",
+        message: err.response?.data?.message || "Could not update item",
+        type: "error",
+      });
       return rejectWithValue(err.response?.data?.message);
     }
   }
@@ -38,7 +50,7 @@ export const updateCartItem = createAsyncThunk(
 export const removeCartItem = createAsyncThunk("cart/removeItem", async (itemId, { rejectWithValue }) => {
   try {
     const res = await cartService.removeItem(itemId);
-    toast.info("Item removed from cart");
+    showActionToast({ id: "cart-action", message: "Item removed from cart", type: "info" });
     return res.data;
   } catch (err) {
     return rejectWithValue(err.response?.data?.message);
@@ -131,10 +143,7 @@ const cartSlice = createSlice({
       .addCase(fetchCart.rejected, (state) => {
         state.status = "failed";
       })
-      .addCase(addToCart.fulfilled, (state, action) => {
-        applyCartData(state, action);
-        state.isMiniCartOpen = true;
-      })
+      .addCase(addToCart.fulfilled, applyCartData)
       .addCase(updateCartItem.fulfilled, applyCartData)
       .addCase(removeCartItem.fulfilled, applyCartData)
       .addCase(applyCoupon.fulfilled, applyCartData)
