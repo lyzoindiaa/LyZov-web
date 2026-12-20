@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { ShoppingBag, X, Tag, ArrowRight, ShieldCheck, Truck } from "lucide-react";
 import {
@@ -27,12 +27,19 @@ const CartPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { items, subtotal, coupon, status } = useSelector((state) => state.cart);
-  const { isAuthenticated } = useSelector((state) => state.auth);
+  const { isAuthenticated, user } = useSelector((state) => state.auth);
   const [couponInput, setCouponInput] = useState("");
 
   useEffect(() => {
-    if (isAuthenticated) dispatch(fetchCart());
-  }, [dispatch, isAuthenticated]);
+    if (isAuthenticated && user?.role === "customer") dispatch(fetchCart());
+  }, [dispatch, isAuthenticated, user?.role]);
+
+  if (isAuthenticated && user?.role === "admin") {
+    return <Navigate to="/admin" replace />;
+  }
+  if (isAuthenticated && user?.role === "seller") {
+    return <Navigate to="/seller" replace />;
+  }
 
   const rawDiscount =
     coupon?.code && coupon.discountType === "percentage"
@@ -127,7 +134,7 @@ const CartPage = () => {
       <SEO title="Shopping Cart | LyZov" noIndex={true} />
       <div className="mb-8">
         <span className="eyebrow">Shopping Cart</span>
-        <h1 style={{ fontSize: "clamp(1.75rem, 3vw, 2.25rem)", fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.025em", marginTop: "0.25rem" }}>
+        <h1 style={{ fontSize: "clamp(1.25rem, 2.2vw, 1.5rem)", fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.025em", marginTop: "0.25rem" }}>
           Your Cart ({items.length} {items.length === 1 ? "item" : "items"})
         </h1>
       </div>

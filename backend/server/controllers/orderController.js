@@ -138,8 +138,8 @@ const createOrder = asyncHandler(async (req, res) => {
 // @route   GET /api/orders/my-orders
 // @access  Private
 const getMyOrders = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 10;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
 
   const orders = await Order.find({ user: req.user._id })
     .sort("-createdAt")
@@ -1190,8 +1190,8 @@ const processExchange = asyncHandler(async (req, res) => {
 // @route   GET /api/orders
 // @access  Private/Admin/Seller
 const getAllOrders = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 20;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
   // Strict tenant scoping for sellers: return ONLY their SubOrders
   if (req.user.role === "seller") {

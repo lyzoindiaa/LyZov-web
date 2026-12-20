@@ -30,12 +30,20 @@ const getFrontendUrl = () =>
   process.env.CLIENT_URL ||
   (process.env.NODE_ENV === "production" ? "https://lyzov.com" : "http://localhost:5173");
 
+const getOAuthStateSecret = () => {
+  const secret = process.env.COOKIE_SECRET || process.env.JWT_SECRET || process.env.JWT_ACCESS_SECRET;
+  if (!secret) {
+    throw ApiError.internal("OAuth state secret is not configured");
+  }
+  return secret;
+};
+
 const createGoogleOAuthState = () => {
   const payload = Buffer.from(JSON.stringify({
     nonce: crypto.randomBytes(24).toString("hex"),
     createdAt: Date.now(),
   })).toString("base64url");
-  const signature = crypto.createHmac("sha256", process.env.COOKIE_SECRET).update(payload).digest("base64url");
+  const signature = crypto.createHmac("sha256", getOAuthStateSecret()).update(payload).digest("base64url");
   return `${payload}.${signature}`;
 };
 
@@ -44,7 +52,7 @@ const isValidGoogleOAuthState = (state) => {
     const [payload, signature] = state.split(".");
     if (!payload || !signature) return false;
 
-    const expectedSignature = crypto.createHmac("sha256", process.env.COOKIE_SECRET).update(payload).digest("base64url");
+    const expectedSignature = crypto.createHmac("sha256", getOAuthStateSecret()).update(payload).digest("base64url");
     const signaturesMatch = crypto.timingSafeEqual(
       Buffer.from(signature),
       Buffer.from(expectedSignature)

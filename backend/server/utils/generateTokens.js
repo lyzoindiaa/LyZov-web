@@ -1,7 +1,9 @@
 const jwt = require("jsonwebtoken");
 
+const getAccessSecret = () => process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET;
+
 const generateAccessToken = (userId, role) => {
-  return jwt.sign({ id: userId, role }, process.env.JWT_ACCESS_SECRET, {
+  return jwt.sign({ id: userId, role }, getAccessSecret(), {
     expiresIn: process.env.JWT_ACCESS_EXPIRES || "15m",
   });
 };
@@ -13,7 +15,7 @@ const generateRefreshToken = (userId) => {
 };
 
 const verifyAccessToken = (token) => {
-  return jwt.verify(token, process.env.JWT_ACCESS_SECRET);
+  return jwt.verify(token, getAccessSecret());
 };
 
 const verifyRefreshToken = (token) => {

@@ -14,6 +14,7 @@ const shiprocketService = require("./shiprocketService");
 
 const TAX_RATE = Number(process.env.TAX_RATE) || 0; // 0 default for GST-inclusive catalog prices
 const FLAT_SHIPPING_RATE = Number(process.env.FLAT_SHIPPING_RATE) || 99;
+const FREE_SHIPPING_THRESHOLD = Number(process.env.FREE_SHIPPING_THRESHOLD) || 999;
 const MAX_ITEM_QUANTITY = Number(process.env.MAX_ITEM_QUANTITY) || 20;
 
 const ADDRESS_FIELDS = [
@@ -123,9 +124,11 @@ const calculateTotals = (items = [], coupon = null, shippingOverride = null) => 
 
   const hasExplicitShipping =
     shippingOverride !== null && shippingOverride !== undefined && Number.isFinite(Number(shippingOverride));
+  const qualifiesForFreeShipping =
+    FREE_SHIPPING_THRESHOLD > 0 && discountedSubtotal >= FREE_SHIPPING_THRESHOLD;
   const shippingPrice = hasExplicitShipping
     ? round2(Math.max(Number(shippingOverride), 0))
-    : items.length > 0
+    : items.length > 0 && !qualifiesForFreeShipping
       ? FLAT_SHIPPING_RATE
       : 0;
   const totalPrice = round2(discountedSubtotal + taxPrice + shippingPrice);

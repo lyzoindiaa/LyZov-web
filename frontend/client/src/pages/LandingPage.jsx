@@ -20,7 +20,7 @@ import FaqSection from "../components/common/FaqSection";
 import { STORE_FAQS, buildFaqJsonLd } from "../data/faqData";
 import { useHoverImageCycle } from "../hooks/useHoverImageCycle";
 
-const DealRailCard = ({ prod, formattedTimer }) => {
+const DealRailCard = ({ prod, timerSlot }) => {
   const images = useMemo(
     () => (prod.images || []).map((img) => img?.url).filter(Boolean),
     [prod.images]
@@ -51,9 +51,7 @@ const DealRailCard = ({ prod, formattedTimer }) => {
     >
       <div>
         <div className="sm:hidden mb-1.5">
-          <span className="inline-block px-1.5 py-0.5 rounded bg-[#FDE8EC] dark:bg-rose-950/60 text-[#B91C1C] dark:text-rose-300 text-[9px] font-bold font-mono tabular-nums">
-            {formattedTimer}
-          </span>
+          {timerSlot}
         </div>
 
         <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-slate-50 dark:bg-[#0D0B14] mb-2.5">
@@ -166,6 +164,23 @@ const formatDealTimer = (sec) => {
 const getEffectivePrice = (p) =>
   Number(p?.discountPrice) > 0 ? Number(p.discountPrice) : Number(p?.price) || 0;
 
+const DealsCountdownBadge = ({ prefix = "", className = "" }) => {
+  const [sec, setSec] = useState(getSecondsUntilMidnight);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setSec((prev) => (prev > 0 ? prev - 1 : getSecondsUntilMidnight()));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <span className={className}>
+      {prefix}{formatDealTimer(sec)}
+    </span>
+  );
+};
+
 const LandingPage = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -176,7 +191,6 @@ const LandingPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
-  const [timerSec, setTimerSec] = useState(getSecondsUntilMidnight);
 
   const dealsRailRef = useRef(null);
   const loadMoreRef = useRef(null);
@@ -196,24 +210,11 @@ const LandingPage = () => {
     }
   }, [searchParams, navigate]);
 
-  // Live Deals of the Day countdown timer
-  useEffect(() => {
-    const id = setInterval(() => {
-      setTimerSec((prev) => (prev > 0 ? prev - 1 : getSecondsUntilMidnight()));
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Fetch categories & initial deals pool
+  // Fetch categories & initial popular products (single request feeds both deals rail & trending grid)
   useEffect(() => {
     categoryService
       .getCategories()
       .then((res) => setCategories(res?.data || []))
-      .catch(() => {});
-
-    productService
-      .getProducts({ page: 1, limit: 24, sort: "popular" })
-      .then((res) => setDealsPool(res?.data || []))
       .catch(() => {});
   }, []);
 
@@ -224,11 +225,19 @@ const LandingPage = () => {
       const res = await productService.getProducts({
         sort: "popular",
         page: 1,
-        limit: 12,
+        limit: 24,
       });
-      setProducts(res.data || []);
-      setMeta(res.meta || { page: 1, totalPages: 1, total: res.data?.length || 0 });
+      const list = res?.data || [];
+      setDealsPool(list);
+      setProducts(list.slice(0, 12));
+      setMeta({
+        page: 1,
+        limit: 12,
+        total: res?.meta?.total || list.length,
+        totalPages: Math.ceil((res?.meta?.total || list.length) / 12) || 1,
+      });
     } catch {
+      setDealsPool([]);
       setProducts([]);
     } finally {
       setIsLoading(false);
@@ -395,8 +404,6 @@ const LandingPage = () => {
     };
   }, [products]);
 
-  const formattedTimer = formatDealTimer(timerSec);
-
   return (
     <div className="min-h-screen bg-[#FFFFFF] dark:bg-[#0D0B14] text-slate-900 dark:text-slate-100 pb-8">
       <SEO
@@ -483,9 +490,10 @@ const LandingPage = () => {
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white m-0">
                 Deals of the Day
               </h2>
-              <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#FDE8EC] dark:bg-rose-950/60 text-[#B91C1C] dark:text-rose-300 text-[11px] font-bold font-mono tabular-nums">
-                Ends in {formattedTimer}
-              </span>
+              <DealsCountdownBadge
+                prefix="Ends in "
+                className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#FDE8EC] dark:bg-rose-950/60 text-[#B91C1C] dark:text-rose-300 text-[11px] font-bold font-mono tabular-nums"
+              />
             </div>
             <Link
               to="/shop?sort=popular"
@@ -521,7 +529,13 @@ const LandingPage = () => {
                     </div>
                   ))
                 : dealProducts.map((prod) => (
-                    <DealRailCard key={prod._id} prod={prod} formattedTimer={formattedTimer} />
+                    <DealRailCard
+                      key={prod._id}
+                      prod={prod}
+                      timerSlot={
+                        <DealsCountdownBadge className="inline-block px-1.5 py-0.5 rounded bg-[#FDE8EC] dark:bg-rose-950/60 text-[#B91C1C] dark:text-rose-300 text-[9px] font-bold font-mono tabular-nums" />
+                      }
+                    />
                   ))}
             </div>
 

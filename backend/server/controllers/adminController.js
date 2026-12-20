@@ -112,8 +112,8 @@ const getAdminOverview = asyncHandler(async (req, res) => {
 // @route   GET /api/admin/sellers
 // @access  Private/Admin
 const getSellers = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 15;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 15));
   const { search, status, kycStatus } = req.query;
 
   const filter = { role: "seller", isDeleted: { $ne: true } };
@@ -431,8 +431,8 @@ const resendSellerInvite = asyncHandler(async (req, res) => {
 // @route   GET /api/admin/customers
 // @access  Private/Admin
 const getCustomers = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 15;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 15));
   const { search, status } = req.query;
 
   const filter = { role: "customer", isDeleted: { $ne: true } };
@@ -578,8 +578,8 @@ const getSellerKycDocument = asyncHandler(async (req, res) => {
 // @route   GET /api/admin/payouts
 // @access  Private/Admin/Seller
 const getMarketplacePayouts = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 20;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
   const filter = {};
   if (req.query.status) filter.status = req.query.status;
 
@@ -1006,8 +1006,8 @@ const deleteCommissionRule = asyncHandler(async (req, res) => {
 // @route   GET /api/admin/products/moderation
 // @access  Private/Admin
 const getProductModerationQueue = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 20;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
   const filter = {};
   if (req.query.status) {
     filter.moderationStatus = req.query.status;

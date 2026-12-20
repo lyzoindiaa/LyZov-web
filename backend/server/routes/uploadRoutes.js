@@ -37,7 +37,13 @@ router.delete(
   protect,
   authorize("seller"),
   asyncHandler(async (req, res) => {
-    await deleteFromCloudinary(decodeURIComponent(req.params.publicId));
+    let publicId = req.params.publicId;
+    try {
+      publicId = decodeURIComponent(publicId);
+    } catch {
+      throw ApiError.badRequest("Invalid image publicId");
+    }
+    await deleteFromCloudinary(publicId);
     return sendSuccess(res, 200, "Image deleted successfully");
   })
 );

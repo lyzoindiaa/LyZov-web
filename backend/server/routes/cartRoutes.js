@@ -8,13 +8,13 @@ const {
   applyCoupon,
   removeCoupon,
 } = require("../controllers/cartController");
-const { protect } = require("../middleware/authMiddleware");
+const { protect, disallowRoles } = require("../middleware/authMiddleware");
 const { body } = require("express-validator");
 const validate = require("../middleware/validateMiddleware");
 
 const router = express.Router();
 
-router.use(protect);
+router.use(protect, disallowRoles("admin", "seller"));
 
 router.get("/", getCart);
 router.post(

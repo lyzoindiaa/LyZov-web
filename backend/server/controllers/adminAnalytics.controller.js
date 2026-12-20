@@ -74,37 +74,48 @@ exports.getDashboardStats = asyncHandler(async (req, res) => {
   }
 
   // ── SuperAdmin Global Marketplace Analytics ──
-  const totalRevenueAgg = await Order.aggregate([
-    { $match: { orderStatus: { $nin: ["cancelled", "refunded"] } } },
-    { $group: { _id: null, total: { $sum: "$totalPrice" } } },
-  ]);
-
-  const revenueByDay = await Order.aggregate([
-    { $match: { orderStatus: { $nin: ["cancelled", "refunded"] } } },
-    {
-      $group: {
-        _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
-        revenue: { $sum: "$totalPrice" },
+  const [
+    totalRevenueAgg,
+    revenueByDay,
+    ordersByStatus,
+    recentOrders,
+    totalOrders,
+    totalProducts,
+    totalUsers,
+  ] = await Promise.all([
+    Order.aggregate([
+      { $match: { orderStatus: { $nin: ["cancelled", "refunded"] } } },
+      { $group: { _id: null, total: { $sum: "$totalPrice" } } },
+    ]),
+    Order.aggregate([
+      { $match: { orderStatus: { $nin: ["cancelled", "refunded"] } } },
+      {
+        $group: {
+          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+          revenue: { $sum: "$totalPrice" },
+        },
       },
-    },
-    { $sort: { _id: -1 } },
-    { $limit: 14 },
+      { $sort: { _id: -1 } },
+      { $limit: 14 },
+    ]),
+    Order.aggregate([
+      { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
+    ]),
+    Order.find()
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .populate("user", "name email")
+      .lean(),
+    Order.countDocuments(),
+    Product.countDocuments(),
+    User.countDocuments(),
   ]);
-
-  const ordersByStatus = await Order.aggregate([
-    { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
-  ]);
-
-  const recentOrders = await Order.find()
-    .sort({ createdAt: -1 })
-    .limit(10)
-    .populate("user", "name email");
 
   return sendSuccess(res, 200, "Dashboard stats fetched successfully", {
     totalRevenue: totalRevenueAgg[0]?.total || 0,
-    totalOrders: await Order.countDocuments(),
-    totalProducts: await Product.countDocuments(),
-    totalUsers: await User.countDocuments(),
+    totalOrders,
+    totalProducts,
+    totalUsers,
     revenueByDay: [...revenueByDay].reverse(),
     ordersByStatus,
     recentOrders,

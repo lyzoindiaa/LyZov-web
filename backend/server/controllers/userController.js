@@ -343,8 +343,8 @@ const changePassword = asyncHandler(async (req, res) => {
 // @route   GET /api/users
 // @access  Private/Admin
 const getUsers = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 20;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
 
   const filter = {};
   if (req.query.role) filter.role = req.query.role;
@@ -381,7 +381,12 @@ const updateUser = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id);
   if (!user) throw ApiError.notFound("User not found");
 
-  if (role) user.role = role;
+  if (role) {
+    if (!["customer", "seller", "admin"].includes(role)) {
+      throw ApiError.badRequest("Invalid role");
+    }
+    user.role = role;
+  }
   if (isActive !== undefined) {
     user.isActive = isActive;
     if (isActive === false) {
@@ -398,6 +403,9 @@ const updateUser = asyncHandler(async (req, res) => {
 // @route   DELETE /api/users/:id
 // @access  Private/Admin
 const deleteUser = asyncHandler(async (req, res) => {
+  if (req.params.id === req.user._id.toString()) {
+    throw ApiError.badRequest("You cannot delete your own admin account");
+  }
   const user = await User.findById(req.params.id);
   if (!user) throw ApiError.notFound("User not found");
 

@@ -108,7 +108,7 @@ const AdminProductsPage = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="eyebrow">Catalog</span>
-          <h1 className="mt-1 font-display text-3xl tracking-tightest">Products</h1>
+          <h1 className="mt-1 font-display text-2xl tracking-tightest">Products</h1>
         </div>
         <div className="flex items-center gap-3">
           {drafts.length > 0 && (

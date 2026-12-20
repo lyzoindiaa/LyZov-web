@@ -121,7 +121,7 @@ const AdminAnalyticsPage = () => {
     <div className="flex flex-col gap-8">
       <div>
         <span className="eyebrow">Overview</span>
-        <h1 className="mt-1 font-display text-3xl tracking-tightest">Analytics</h1>
+        <h1 className="mt-1 font-display text-2xl tracking-tightest">Analytics</h1>
       </div>
 
       {/* External Seller Tools Quick Banner */}

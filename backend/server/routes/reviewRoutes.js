@@ -9,7 +9,7 @@ const {
   deleteReview,
   markHelpful,
 } = require("../controllers/reviewController");
-const { protect } = require("../middleware/authMiddleware");
+const { protect, disallowRoles } = require("../middleware/authMiddleware");
 const upload = require("../middleware/uploadMiddleware");
 const validate = require("../middleware/validateMiddleware");
 
@@ -36,8 +36,18 @@ router.post(
   createReview
 );
 
-router.put("/:id", protect, updateReview);
+router.put(
+  "/:id",
+  protect,
+  [
+    body("rating").optional().isInt({ min: 1, max: 5 }).withMessage("Rating must be between 1 and 5"),
+    body("title").optional().trim().isLength({ max: 120 }).withMessage("Title cannot exceed 120 characters"),
+    body("comment").optional().trim().notEmpty().withMessage("Comment cannot be empty"),
+  ],
+  validate,
+  updateReview
+);
 router.delete("/:id", protect, deleteReview);
-router.put("/:id/helpful", protect, markHelpful);
+router.put("/:id/helpful", protect, disallowRoles("admin", "seller"), markHelpful);
 
 module.exports = router;

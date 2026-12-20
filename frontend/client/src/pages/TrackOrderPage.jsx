@@ -206,7 +206,7 @@ const TrackOrderPage = () => {
         <h1
           style={{
             fontFamily: "var(--font-display, serif)",
-            fontSize: "clamp(1.875rem, 5vw, 2.75rem)",
+            fontSize: "clamp(1.375rem, 2.5vw, 1.75rem)",
             fontWeight: 700,
             letterSpacing: "-0.03em",
             color: "var(--ink)",

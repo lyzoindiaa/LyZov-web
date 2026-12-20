@@ -843,7 +843,7 @@ const AdminOrderDetailsPage = () => {
               <ArrowLeft size={15} /> Back to Orders
             </button>
             <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="font-display text-3xl tracking-tightest">{order.orderNumber}</h1>
+              <h1 className="font-display text-2xl tracking-tightest">{order.orderNumber}</h1>
               {order.returnStatus && order.returnStatus !== "Not Requested" && (
                 <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-200">
                   Return: {order.returnStatus}

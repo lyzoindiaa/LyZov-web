@@ -767,9 +767,17 @@ const prerenderRoute = async (req, indexHtmlPath) => {
   const pathname = (req.path || "/").replace(/\/+$/, "") || "/";
   const query = req.query || {};
 
+  const safeDecode = (val) => {
+    try {
+      return decodeURIComponent(val);
+    } catch {
+      return val;
+    }
+  };
+
   // Product detail pages
   if (pathname.startsWith("/product/")) {
-    const slug = decodeURIComponent(pathname.replace(/^\/product\//, "").split("/")[0] || "");
+    const slug = safeDecode(pathname.replace(/^\/product\//, "").split("/")[0] || "");
     const productRes = await prerenderProductPage(slug, indexHtmlPath);
     if (productRes) return productRes;
   }
@@ -777,7 +785,7 @@ const prerenderRoute = async (req, indexHtmlPath) => {
   // Category listing pages: /category/:slug OR /shop?category=:slug
   const isCategoryPath = pathname.startsWith("/category/");
   const requestedCategorySlug = isCategoryPath
-    ? decodeURIComponent(pathname.replace(/^\/category\//, "").split("/")[0] || "")
+    ? safeDecode(pathname.replace(/^\/category\//, "").split("/")[0] || "")
     : query.category
     ? String(query.category).trim()
     : "";

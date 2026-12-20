@@ -897,10 +897,10 @@ const ProductDetailsPage = () => {
               </Link>
               <h1
                 style={{
-                  fontSize: "clamp(1.5rem, 2.5vw, 2rem)",
+                  fontSize: "clamp(1.125rem, 1.8vw, 1.375rem)",
                   fontWeight: 800,
                   color: "var(--ink)",
-                  lineHeight: 1.2,
+                  lineHeight: 1.25,
                   letterSpacing: "-0.02em",
                 }}
               >
@@ -1181,9 +1181,9 @@ const ProductDetailsPage = () => {
               }}
             >
               {[
-                [Truck, "Pan-India", "Fast Delivery", "/shipping-delivery-policy"],
+                [Truck, "Pan-India", "Fast Delivery", "/policies/shipping-delivery-policy"],
                 [ShieldCheck, "100% Genuine", "Quality tested", null],
-                [RotateCcw, "7-Day Support", "Easy replacement", "/return-exchange-policy"],
+                [RotateCcw, "7-Day Support", "Easy replacement", "/policies/return-exchange-policy"],
               ].map(([Icon, t, s, link], i) => {
                 const content = (
                   <div
@@ -1518,7 +1518,7 @@ const ProductDetailsPage = () => {
                     All orders are packaged with heavy-duty multi-layer protective materials. Dispatched within 24-48 hours. Metro deliveries arrive in 2-4 business days with real-time SMS tracking.
                   </p>
                   <Link
-                    to="/shipping-delivery-policy"
+                    to="/policies/shipping-delivery-policy"
                     style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--accent)", textDecoration: "underline" }}
                   >
                     Read Full Shipping & Delivery Policy →
@@ -1533,7 +1533,7 @@ const ProductDetailsPage = () => {
                     Received a damaged, defective, or incorrect product? Notify our team within 7 days of delivery. We schedule a complimentary doorstep pickup and dispatch a replacement unit or process a refund.
                   </p>
                   <Link
-                    to="/return-exchange-policy"
+                    to="/policies/return-exchange-policy"
                     style={{ fontSize: "0.8125rem", fontWeight: 700, color: "var(--accent)", textDecoration: "underline" }}
                   >
                     Read 7-Day Return & Exchange Policy →

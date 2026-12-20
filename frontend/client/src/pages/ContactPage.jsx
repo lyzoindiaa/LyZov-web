@@ -173,7 +173,7 @@ const ContactPage = ({ isDashboard = false }) => {
             </div>
             <h1
               style={{
-                fontSize: "clamp(2rem, 4vw, 2.75rem)",
+                fontSize: "clamp(1.375rem, 2.5vw, 1.75rem)",
                 fontWeight: 800,
                 color: "var(--ink)",
                 letterSpacing: "-0.025em",
