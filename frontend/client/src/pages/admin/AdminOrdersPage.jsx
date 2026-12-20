@@ -231,7 +231,7 @@ const AdminOrdersPage = () => {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <span className="eyebrow">Fulfillment</span>
-            <h1 className="mt-1 font-display text-3xl tracking-tightest">Orders</h1>
+            <h1 className="mt-1 font-display text-2xl tracking-tightest">Orders</h1>
           </div>
           <select
             value={statusFilter}

@@ -17,12 +17,14 @@ const getBrandBySlug = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, "Brand fetched successfully", brand);
 });
 
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 const createBrand = asyncHandler(async (req, res) => {
   const trimmedName = req.body.name?.trim();
   if (!trimmedName) throw ApiError.badRequest("Brand name is required");
 
   const existing = await Brand.findOne({
-    name: { $regex: new RegExp(`^${trimmedName}$`, "i") },
+    name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, "i") },
   });
   if (existing) {
     throw ApiError.badRequest(`Brand "${trimmedName}" already exists.`);
@@ -45,7 +47,7 @@ const updateBrand = asyncHandler(async (req, res) => {
     const trimmedName = req.body.name.trim();
     const existing = await Brand.findOne({
       _id: { $ne: brand._id },
-      name: { $regex: new RegExp(`^${trimmedName}$`, "i") },
+      name: { $regex: new RegExp(`^${escapeRegex(trimmedName)}$`, "i") },
     });
     if (existing) {
       throw ApiError.badRequest(`Another brand named "${trimmedName}" already exists.`);

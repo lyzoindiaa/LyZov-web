@@ -5,6 +5,8 @@ const asyncHandler = require("../utils/asyncHandler");
 const ApiError = require("../utils/ApiError");
 const { sendSuccess } = require("../utils/apiResponse");
 
+const MAX_ITEM_QUANTITY = Number(process.env.MAX_ITEM_QUANTITY) || 20;
+
 const getOrCreateCart = async (userId) => {
   let cart = await Cart.findOne({ user: userId });
   if (!cart) {
@@ -115,6 +117,12 @@ const addItemToCart = asyncHandler(async (req, res) => {
   const currentCartQty = existingItem ? existingItem.quantity : 0;
   const requestedTotalQty = currentCartQty + Number(quantity);
 
+  if (requestedTotalQty > MAX_ITEM_QUANTITY) {
+    throw ApiError.badRequest(
+      `You can order at most ${MAX_ITEM_QUANTITY} units of "${product.title}" at a time`
+    );
+  }
+
   if (availableStock < requestedTotalQty) {
     throw ApiError.badRequest(
       `Cannot add ${quantity} item(s). Only ${availableStock} in stock (${currentCartQty} already in cart)`
@@ -155,6 +163,9 @@ const updateCartItem = asyncHandler(async (req, res) => {
 
   if (!newQty || newQty < 1) {
     throw ApiError.badRequest("Quantity must be at least 1");
+  }
+  if (newQty > MAX_ITEM_QUANTITY) {
+    throw ApiError.badRequest(`You can order at most ${MAX_ITEM_QUANTITY} units at a time`);
   }
 
   const cart = await getOrCreateCart(req.user._id);

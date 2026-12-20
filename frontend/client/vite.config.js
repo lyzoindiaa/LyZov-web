@@ -28,8 +28,8 @@ const gscVerificationPlugin = () => ({
 const analyticsPlugin = () => ({
   name: "lyzov-ga-analytics",
   transformIndexHtml(html) {
-    const gaId = (process.env.VITE_GA_ID || process.env.GA_MEASUREMENT_ID || "G-LYZOVSTORE").trim();
-    if (gaId) {
+    const gaId = (process.env.VITE_GA_ID || process.env.GA_MEASUREMENT_ID || "").trim();
+    if (gaId && gaId !== "G-LYZOVSTORE") {
       const tag = `
     <!-- Google Analytics (GA4) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>

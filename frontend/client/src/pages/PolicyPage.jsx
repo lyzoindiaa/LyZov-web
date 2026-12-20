@@ -179,7 +179,7 @@ const PolicyPage = () => {
 
             <h1
               style={{
-                fontSize: "clamp(1.75rem, 3.5vw, 2.75rem)",
+                fontSize: "clamp(1.375rem, 2.5vw, 1.75rem)",
                 fontWeight: 900,
                 color: "var(--ink)",
                 lineHeight: 1.15,
@@ -390,7 +390,7 @@ const PolicyPage = () => {
           </aside>
 
           {/* Right Main Content: Highlights, Search & Policy Sections */}
-          <main className="lg:col-span-8" style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
+          <div className="lg:col-span-8" style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
             {/* Highlights Grid */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               {activePolicy.highlights?.map((hl, idx) => (
@@ -622,7 +622,7 @@ const PolicyPage = () => {
                 <ChevronRight size={14} />
               </Link>
             </div>
-          </main>
+          </div>
         </div>
       </div>
     </div>

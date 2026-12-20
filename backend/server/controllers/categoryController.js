@@ -171,9 +171,10 @@ const createCategory = asyncHandler(async (req, res) => {
   const trimmedName = (name || "").trim();
   if (!trimmedName) throw ApiError.badRequest("Category name is required");
 
+  const escapedName = trimmedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const existingCategory = await Category.findOne({
     parent: parentId,
-    name: { $regex: new RegExp(`^${trimmedName}$`, "i") },
+    name: { $regex: new RegExp(`^${escapedName}$`, "i") },
   });
   if (existingCategory) {
     throw ApiError.badRequest(

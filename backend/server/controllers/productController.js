@@ -55,6 +55,21 @@ const resolveSlugFilters = async (query) => {
   return resolved;
 };
 
+// Cache vacation-mode seller IDs for 30s to avoid querying Users on every catalog request
+let vacationSellerCache = { ids: null, expiresAt: 0 };
+const getVacationSellerIds = async () => {
+  const now = Date.now();
+  if (vacationSellerCache.ids && now < vacationSellerCache.expiresAt) {
+    return vacationSellerCache.ids;
+  }
+  const ids = await User.find({
+    role: "seller",
+    "sellerProfile.isVacationMode": true,
+  }).distinct("_id");
+  vacationSellerCache = { ids, expiresAt: now + 30 * 1000 };
+  return ids;
+};
+
 // @desc    Get all products with filter/sort/search/pagination
 // @route   GET /api/products
 // @access  Public
@@ -80,10 +95,7 @@ const getProducts = asyncHandler(async (req, res) => {
   delete resolvedQuery.includeUnmoderated;
 
   // Exclude products from sellers who have activated Vacation Mode
-  const vacationSellerIds = await User.find({
-    role: "seller",
-    "sellerProfile.isVacationMode": true,
-  }).distinct("_id");
+  const vacationSellerIds = await getVacationSellerIds();
 
   if (vacationSellerIds.length > 0) {
     if (activeFilter.seller) {
@@ -142,11 +154,14 @@ const getProducts = asyncHandler(async (req, res) => {
     const pageIds = matchedDocs.slice((page - 1) * limit, page * limit).map((d) => d._id);
 
     const populatedProducts = pageIds.length
-      ? await Product.find({ _id: { $in: pageIds } })
-          .populate("brand", "name slug")
-          .populate("category", "name slug level ancestors parent")
-          .populate("categoryPath", "name slug level")
-          .populate("seller", "name sellerProfile.businessName sellerProfile.storeSlug sellerProfile.kycStatus")
+      ? await (() => {
+          const q = Product.find({ _id: { $in: pageIds } })
+            .populate("brand", "name slug")
+            .populate("category", "name slug level ancestors parent")
+            .populate("categoryPath", "name slug level")
+            .populate("seller", "name sellerProfile.businessName sellerProfile.storeSlug sellerProfile.kycStatus");
+          return typeof q.lean === "function" ? q.lean() : q;
+        })()
       : [];
 
     const byId = new Map(populatedProducts.map((p) => [p._id.toString(), p]));
@@ -162,7 +177,9 @@ const getProducts = asyncHandler(async (req, res) => {
 
   const features = new ApiFeatures(baseQuery, resolvedQuery).search().filter().sort().limitFields().paginate();
 
-  const products = await features.query;
+  const products = typeof features.query.lean === "function"
+    ? await features.query.lean()
+    : await features.query;
 
   const countFeatures = new ApiFeatures(Product.find(activeFilter), resolvedQuery).search().filter();
   const total = await countFeatures.query.clone().countDocuments();
@@ -431,6 +448,9 @@ const updateProduct = asyncHandler(async (req, res) => {
     } catch {
       throw ApiError.badRequest("Invalid image order");
     }
+    if (!Array.isArray(imageOrder)) {
+      throw ApiError.badRequest("Invalid image order: expected an array");
+    }
 
     const existingImages = new Map(product.images.map((image) => [image._id.toString(), image]));
     let uploadedIndex = 0;
@@ -616,8 +636,8 @@ const getSellerStorefront = asyncHandler(async (req, res) => {
   }
 
   const isVacation = Boolean(seller.sellerProfile?.isVacationMode);
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 12;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 12));
 
   let total = 0;
   let products = [];
@@ -665,8 +685,8 @@ const getSellerStorefront = asyncHandler(async (req, res) => {
 // @route   GET /api/products/seller/mine
 // @access  Private (Seller/Admin)
 const getMyProducts = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 50;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 120) : "";
 
   const filter = {};

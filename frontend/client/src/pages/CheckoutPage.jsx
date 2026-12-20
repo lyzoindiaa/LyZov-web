@@ -521,7 +521,7 @@ const CheckoutPage = () => {
       {/* Header & Step progress */}
       <div className="mb-8">
         <span className="eyebrow">Secure Checkout</span>
-        <h1 style={{ fontSize: "clamp(1.75rem, 3vw, 2.25rem)", fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.025em", marginTop: "0.25rem" }}>
+        <h1 style={{ fontSize: "clamp(1.25rem, 2.2vw, 1.5rem)", fontWeight: 800, color: "var(--ink)", letterSpacing: "-0.025em", marginTop: "0.25rem" }}>
           Complete Your Order
         </h1>
 
@@ -1069,15 +1069,15 @@ const CheckoutPage = () => {
               }}
             >
               By completing your order, you agree to LyZov's{" "}
-              <Link to="/terms-and-conditions" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
+              <Link to="/policies/terms-and-conditions" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
                 Terms & Conditions
               </Link>
               ,{" "}
-              <Link to="/privacy-policy" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
+              <Link to="/policies/privacy-policy" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
                 Privacy Policy
               </Link>
               , and{" "}
-              <Link to="/refund-cancellation-policy" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
+              <Link to="/policies/refund-cancellation-policy" target="_blank" className="underline hover:text-accent" style={{ color: "var(--ink-muted)" }}>
                 Refund & Cancellation Policy
               </Link>
               .

@@ -102,7 +102,7 @@ const AboutPage = () => {
           <h1
             style={{
               color: "var(--ink)",
-              fontSize: "clamp(1.75rem, 3.5vw, 2.75rem)",
+              fontSize: "clamp(1.375rem, 2.5vw, 1.75rem)",
               fontWeight: 800,
               letterSpacing: "-0.025em",
               marginTop: "0.4rem",

@@ -28,12 +28,14 @@ const RegisterPage = () => {
         navigate("/admin", { replace: true });
       } else if (user?.role === "seller") {
         navigate("/seller", { replace: true });
+      } else if (user?.profileComplete) {
+        navigate("/dashboard", { replace: true });
       } else {
         navigate("/complete-profile", { replace: true });
       }
     }
     return () => dispatch(clearAuthError());
-  }, [isAuthenticated, user?.role, navigate, dispatch]);
+  }, [isAuthenticated, user?.role, user?.profileComplete, navigate, dispatch]);
 
   const startGoogleLogin = () => {
     const apiUrl = import.meta.env.VITE_API_URL ||

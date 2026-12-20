@@ -140,6 +140,7 @@ const Navbar = () => {
   const location = useLocation();
 
   const [categories, setCategories] = useState([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -168,7 +169,9 @@ const Navbar = () => {
   }, [categories]);
 
   const navCategories = useMemo(() => {
-    if (!categories || categories.length === 0) return fallbackCategories;
+    if (!categories || categories.length === 0) {
+      return categoriesLoaded ? fallbackCategories : [];
+    }
     const mapped = categories.map((c) => ({
       id: c.slug || c._id,
       name: c.name,
@@ -181,7 +184,12 @@ const Navbar = () => {
   const urlParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const activeCategorySlug = useMemo(() => {
     if (location.pathname.startsWith("/category/")) {
-      return decodeURIComponent(location.pathname.replace("/category/", "").split("/")[0] || "");
+      const raw = location.pathname.replace("/category/", "").split("/")[0] || "";
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
     }
     return urlParams.get("category") || "";
   }, [location.pathname, urlParams]);
@@ -196,7 +204,8 @@ const Navbar = () => {
       .then((res) => {
         if (res?.data?.length > 0) setCategories(res.data);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setCategoriesLoaded(true));
   }, []);
 
   useEffect(() => {

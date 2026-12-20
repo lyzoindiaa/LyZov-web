@@ -5,7 +5,7 @@ import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 
 import PublicLayout from "./components/layout/PublicLayout";
-import ProtectedRoute from "./routes/ProtectedRoute";
+import ProtectedRoute, { GuestRoute } from "./routes/ProtectedRoute";
 import AdminRoute from "./routes/AdminRoute";
 import SuperAdminRoute from "./routes/SuperAdminRoute";
 import { AuthBootstrapFallback } from "./components/skeletons/Skeletons";
@@ -135,8 +135,8 @@ function App() {
   }, [isAuthenticated, user?.role]);
 
   useEffect(() => {
-    if (isAuthenticated) dispatch(fetchCart());
-  }, [isAuthenticated, dispatch]);
+    if (isAuthenticated && user?.role === "customer") dispatch(fetchCart());
+  }, [isAuthenticated, user?.role, dispatch]);
 
   useEffect(() => {
     const handleLogout = () => {
@@ -161,15 +161,15 @@ function App() {
         <Routes>
           {/* ── Standalone Auth Routes (No duplicate Navbar/Footer) ── */}
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
           {/* [SINGLE-SELLER MODE] <Route path="/seller/register" element={<SellerRegisterPage />} /> */}
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password/:token" element={<ResetPasswordPage />} />
+          <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
+          <Route path="/reset-password/:token" element={<GuestRoute><ResetPasswordPage /></GuestRoute>} />
           <Route path="/verify-email/:token" element={<VerifyEmailPage />} />
           <Route
             path="/complete-profile"
             element={
-              <ProtectedRoute standalone>
+              <ProtectedRoute standalone allowedRoles={["customer"]}>
                 <CompleteProfilePage />
               </ProtectedRoute>
             }
@@ -189,7 +189,7 @@ function App() {
             <Route
               path="/checkout"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute allowedRoles={["customer"]}>
                   <CheckoutPage />
                 </ProtectedRoute>
               }
@@ -225,7 +225,7 @@ function App() {
             <Route
               path="/dashboard"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute allowedRoles={["customer"]}>
                   <DashboardLayout />
                 </ProtectedRoute>
               }

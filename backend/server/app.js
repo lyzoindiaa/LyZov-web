@@ -34,13 +34,28 @@ const { prerenderRoute } = require("./services/prerenderService");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
 const app = express();
-app.set("etag", false);
+app.set("trust proxy", 1);
+
+const PUBLIC_CACHEABLE_API_PREFIXES = [
+  "/api/products",
+  "/api/categories",
+  "/api/brands",
+  "/api/settings",
+];
 
 app.use("/api", (req, res, next) => {
-  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
-  res.setHeader("Pragma", "no-cache");
-  res.setHeader("Expires", "0");
-  res.setHeader("Surrogate-Control", "no-store");
+  const isPublicCacheableGet =
+    req.method === "GET" &&
+    PUBLIC_CACHEABLE_API_PREFIXES.some((prefix) => req.originalUrl.startsWith(prefix));
+
+  if (isPublicCacheableGet) {
+    res.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+  } else {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Surrogate-Control", "no-store");
+  }
   next();
 });
 const clientOrigin = process.env.CLIENT_URL ||
@@ -95,14 +110,24 @@ app.use(
   })
 );
 
+const envAllowedOrigins = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
   clientOrigin,
   process.env.CLIENT_URL,
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  ...envAllowedOrigins,
   "https://lyzov.com",
   "https://www.lyzov.com",
   "http://localhost:5173",
+  "http://localhost:5175",
   "http://localhost:5000",
 ].filter(Boolean);
+
+const LYZOV_VERCEL_PREVIEW_REGEX = /^https:\/\/lyzov(?:-[a-z0-9-]+)?\.vercel\.app$/i;
 
 app.use(
   cors({
@@ -110,7 +135,7 @@ app.use(
       if (
         !origin ||
         allowedOrigins.includes(origin) ||
-        origin.endsWith(".vercel.app")
+        LYZOV_VERCEL_PREVIEW_REGEX.test(origin)
       ) {
         return callback(null, true);
       }

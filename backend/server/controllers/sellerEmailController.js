@@ -8,18 +8,19 @@ const emailService = require("../services/emailService");
 // @route   GET /api/seller/emails
 // @access  Private (Seller/Admin)
 const getEmailLogs = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 25;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
   const { status, template, search } = req.query;
 
   const query = {};
   if (status) query.status = status;
   if (template) query.template = template;
   if (search) {
+    const escapedSearch = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     query.$or = [
-      { recipient: { $regex: search, $options: "i" } },
-      { subject: { $regex: search, $options: "i" } },
-      { recipientName: { $regex: search, $options: "i" } },
+      { recipient: { $regex: escapedSearch, $options: "i" } },
+      { subject: { $regex: escapedSearch, $options: "i" } },
+      { recipientName: { $regex: escapedSearch, $options: "i" } },
     ];
   }
 

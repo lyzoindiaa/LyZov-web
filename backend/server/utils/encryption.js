@@ -1,7 +1,15 @@
 const crypto = require("crypto");
 
-// Derive a 32-byte key from dedicated ENCRYPTION_KEY or existing secrets or fallback
-const secret = process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || process.env.COOKIE_SECRET || "lyzov_kyc_secure_encryption_key_32";
+// Derive a 32-byte key from dedicated ENCRYPTION_KEY or existing secrets (fail fast in production)
+const secret =
+  process.env.ENCRYPTION_KEY ||
+  process.env.JWT_SECRET ||
+  process.env.COOKIE_SECRET ||
+  (process.env.NODE_ENV === "production" ? "" : "lyzov_kyc_secure_encryption_key_32");
+
+if (!secret) {
+  throw new Error("ENCRYPTION_KEY (or JWT_SECRET/COOKIE_SECRET) must be configured in production");
+}
 const ENCRYPTION_KEY = crypto.createHash("sha256").update(secret).digest(); // 32 bytes
 const IV_LENGTH = 16; // 16 bytes for AES-256-CBC
 

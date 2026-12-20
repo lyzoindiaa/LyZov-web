@@ -173,8 +173,8 @@ class ApiFeatures {
   }
 
   paginate() {
-    const page = Number(this.queryString.page) || 1;
-    const limit = Number(this.queryString.limit) || 12;
+    const page = Math.max(1, parseInt(this.queryString.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(this.queryString.limit, 10) || 12));
     const skip = (page - 1) * limit;
 
     this.query = this.query.skip(skip).limit(limit);

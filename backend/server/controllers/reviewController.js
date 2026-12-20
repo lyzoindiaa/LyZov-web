@@ -43,8 +43,8 @@ const calculateReviewStats = async (productId) => {
 // @route   GET /api/reviews/product/:productId
 // @access  Public
 const getProductReviews = asyncHandler(async (req, res) => {
-  const page = Number(req.query.page) || 1;
-  const limit = Number(req.query.limit) || 10;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
   const productId = req.params.productId;
 
   const reviews = await Review.find({ product: productId, isApproved: true })
@@ -174,9 +174,9 @@ const updateReview = asyncHandler(async (req, res) => {
   }
 
   const { rating, title, comment } = req.body;
-  if (rating) review.rating = rating;
-  if (title !== undefined) review.title = title;
-  if (comment) review.comment = comment;
+  if (rating !== undefined) review.rating = Number(rating);
+  if (title !== undefined) review.title = String(title).trim();
+  if (comment !== undefined) review.comment = String(comment).trim();
 
   await review.save();
   const populated = await Review.findById(review._id).populate("user", "name avatar");
@@ -235,12 +235,16 @@ const deleteReview = asyncHandler(async (req, res) => {
 // @route   PUT /api/reviews/:id/helpful
 // @access  Private
 const markHelpful = asyncHandler(async (req, res) => {
-  const review = await Review.findByIdAndUpdate(
-    req.params.id,
-    { $inc: { helpfulCount: 1 } },
+  const review = await Review.findOneAndUpdate(
+    { _id: req.params.id, helpfulUsers: { $ne: req.user._id } },
+    { $inc: { helpfulCount: 1 }, $addToSet: { helpfulUsers: req.user._id } },
     { new: true }
   );
-  if (!review) throw ApiError.notFound("Review not found");
+  if (!review) {
+    const exists = await Review.exists({ _id: req.params.id });
+    if (!exists) throw ApiError.notFound("Review not found");
+    throw ApiError.badRequest("You have already marked this review as helpful");
+  }
 
   // Broadcast real-time helpful count update
   reviewStreamManager.broadcastToProduct(review.product, "review:helpful", {

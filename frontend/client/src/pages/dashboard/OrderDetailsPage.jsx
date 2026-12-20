@@ -828,7 +828,7 @@ const OrderDetailsPage = () => {
         <span>
           Questions about delivery or returns? Review our{" "}
           <Link
-            to="/return-exchange-policy"
+            to="/policies/return-exchange-policy"
             target="_blank"
             className="font-semibold underline hover:text-accent"
             style={{ color: "var(--ink)" }}
@@ -837,7 +837,7 @@ const OrderDetailsPage = () => {
           </Link>{" "}
           and{" "}
           <Link
-            to="/shipping-delivery-policy"
+            to="/policies/shipping-delivery-policy"
             target="_blank"
             className="font-semibold underline hover:text-accent"
             style={{ color: "var(--ink)" }}

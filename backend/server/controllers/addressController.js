@@ -9,8 +9,31 @@ const getAddresses = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, "Addresses fetched successfully", addresses);
 });
 
+const ALLOWED_ADDRESS_FIELDS = [
+  "fullName",
+  "phone",
+  "addressLine1",
+  "addressLine2",
+  "city",
+  "state",
+  "postalCode",
+  "country",
+  "isDefault",
+];
+
+const pickAddressFields = (body = {}) => {
+  const picked = {};
+  for (const field of ALLOWED_ADDRESS_FIELDS) {
+    if (body[field] !== undefined) {
+      picked[field] = typeof body[field] === "string" ? body[field].trim() : body[field];
+    }
+  }
+  return picked;
+};
+
 const createAddress = asyncHandler(async (req, res) => {
-  const address = await Address.create({ ...req.body, user: req.user._id });
+  const addressData = pickAddressFields(req.body);
+  const address = await Address.create({ ...addressData, user: req.user._id });
   
   // Mark profile as complete if user has phone + now has an address
   const user = await User.findById(req.user._id);
@@ -29,7 +52,8 @@ const updateAddress = asyncHandler(async (req, res) => {
   const address = await Address.findOne({ _id: req.params.id, user: req.user._id });
   if (!address) throw ApiError.notFound("Address not found");
 
-  Object.keys(req.body).forEach((key) => (address[key] = req.body[key]));
+  const updates = pickAddressFields(req.body);
+  Object.keys(updates).forEach((key) => (address[key] = updates[key]));
   await address.save();
 
   return sendSuccess(res, 200, "Address updated successfully", address);
